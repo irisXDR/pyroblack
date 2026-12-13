@@ -20,7 +20,9 @@ import asyncio
 import hashlib
 import json
 import os
+import platform
 import resource
+import subprocess
 import sys
 import time
 import traceback
@@ -62,14 +64,67 @@ def mib_per_second(size: int, seconds: float) -> float:
 
 
 def environment_metadata() -> dict:
+    from pyrogram import Client
     from pyrogram.crypto import aes, mtproto
 
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+        ).strip()
+    except Exception:
+        commit = None
+
     return {
+        "commit": commit,
         "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "cpu_count": os.cpu_count(),
         "crypto_backend": aes.BACKEND,
         "native_mtproto": mtproto.HAS_NATIVE_MTPROTO,
+        "transport": "TCPAbridged",
+        "proxy": False,
+        "upload_part_size_bytes": 512 * 1024,
+        "download_chunk_size_bytes": 1024 * 1024,
+        "download_pool_size": Client.DOWNLOAD_POOL_SIZE,
+        "media_pool_cap": Client.MEDIA_POOL_CAP,
+        "max_read_ahead_chunks": Client.MAX_READ_AHEAD_CHUNKS,
+        "max_concurrent_transmissions": Client.MAX_CONCURRENT_TRANSMISSIONS,
+        "download_budget_bytes": 0,
+        "payload_random_seed": None,
+        "payload_note": "repeating 64 MiB os.urandom block; Telegram transfer bytes are incompressible random data",
         "pid": os.getpid(),
     }
+
+
+def write_human_summary(output: Path, payload: dict) -> None:
+    lines = [
+        "# Real Telegram transfer benchmark",
+        "",
+        f"Commit: `{payload.get('environment', {}).get('commit')}`",
+        f"Crypto backend: `{payload.get('environment', {}).get('crypto_backend')}`",
+        "",
+        "| Size | Upload MiB/s | Upload s | Download MiB/s | Download s | Exact | FloodWaits |",
+        "| --- | ---: | ---: | ---: | ---: | --- | ---: |",
+    ]
+    for result in payload.get("results", []):
+        upload = result.get("upload", {})
+        download = result.get("download", {})
+        stats = result.get("download_stats_delta", {})
+        lines.append(
+            "| {label} | {up_s:.3f} | {up_t:.3f} | {dn_s:.3f} | {dn_t:.3f} | {exact} | {flood} |".format(
+                label=result.get("label"),
+                up_s=upload.get("mib_per_second", 0),
+                up_t=upload.get("seconds", 0),
+                dn_s=download.get("mib_per_second", 0),
+                dn_t=download.get("seconds", 0),
+                exact=download.get("exact_match"),
+                flood=stats.get("flood_waits", 0),
+            )
+        )
+    lines.append("")
+    output.with_suffix(".md").write_text("\n".join(lines))
 
 
 async def run_one(client: Client, size: int, workdir: Path) -> dict:
@@ -213,6 +268,7 @@ async def main() -> int:
             "is_premium": bool(getattr(me, "is_premium", False)),
             "is_bot": bool(getattr(me, "is_bot", False)),
         }
+        write_human_summary(output, payload)
         output.write_text(json.dumps(payload, indent=2))
         for size in sizes:
             result = await run_one(client, size, workdir)
@@ -220,8 +276,9 @@ async def main() -> int:
             output.write_text(json.dumps(payload, indent=2))
 
     payload["ok"] = all(r.get("ok") for r in payload["results"])
+    write_human_summary(output, payload)
     output.write_text(json.dumps(payload, indent=2))
-    print(json.dumps({"ok": payload["ok"], "output": str(output)}))
+    print(json.dumps({"ok": payload["ok"], "output": str(output), "summary": str(output.with_suffix(".md"))}))
     return 0 if payload["ok"] else 1
 
 
