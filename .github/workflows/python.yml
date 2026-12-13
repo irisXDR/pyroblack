@@ -31,7 +31,7 @@ jobs:
 
       - name: Verify generated API is reproducible
         run: |
-          make api
+          make verify-api
           test -z "$(git status --porcelain -- pyrogram/raw pyrogram/errors/exceptions)"
 
       - name: Run tests
