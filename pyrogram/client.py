@@ -1403,21 +1403,30 @@ class Client(Methods):
         mcfn = re.sub("\\\\", "/", os.path.join(directory, file_name))
         temp_file_path = os.path.abspath(mcfn) + ".temp"
         file = BytesIO() if in_memory else open(temp_file_path, "wb")
+        downloaded_bytes = 0
 
         try:
             async for chunk in self.get_file(
                 file_id, file_size, 0, 0, progress, progress_args
             ):
                 file.write(chunk)
+                downloaded_bytes += len(chunk)
+
+            if file_size > 0 and downloaded_bytes != file_size:
+                raise OSError(
+                    f"download incomplete: got {downloaded_bytes} bytes, "
+                    f"expected {file_size}"
+                )
         except BaseException as e:
             if not in_memory:
                 file.close()
-                os.remove(temp_file_path)
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(temp_file_path)
 
-            if isinstance(e, asyncio.CancelledError):
-                raise
+            if isinstance(e, pyrogram.StopTransmission):
+                return None
 
-            return None
+            raise
         else:
             if in_memory:
                 file.name = file_name
@@ -1502,8 +1511,17 @@ class Client(Methods):
             location = self._file_location(file_id)
 
             current = 0
-            total = abs(limit) or (1 << 31) - 1
-            offset_bytes = abs(offset) * chunk_size
+            initial_offset_bytes = abs(offset) * chunk_size
+            if limit:
+                total = abs(limit)
+            elif file_size > 0:
+                total = max(
+                    0,
+                    math.ceil((file_size - initial_offset_bytes) / chunk_size),
+                )
+            else:
+                total = (1 << 31) - 1
+            offset_bytes = initial_offset_bytes
             _last_progress_time = 0.0
 
             dc_id = file_id.dc_id
@@ -1540,6 +1558,10 @@ class Client(Methods):
             # reservations so the finally below can always balance the books.
             budget = get_download_budget()
             held = [0]
+            # Chunk-count read-ahead is mandatory even when the process-wide
+            # byte budget is disabled. Without this, parallel workers can
+            # buffer an entire multi-GiB file when the consumer is slow.
+            buffer_slots = ReadAhead(transfer_budget(self.MAX_READ_AHEAD_CHUNKS))
 
             async def _acq(n: int) -> None:
                 await budget.acquire(n)
@@ -1553,6 +1575,21 @@ class Client(Methods):
                     await budget.release(n)
                 finally:
                     held[0] -= n
+
+            async def _acq_slot(off: int) -> bool:
+                """Reserve one ordered-readahead slot for ``off``.
+
+                Uses the same head-of-line bypass as the byte budget: if
+                out-of-order chunks occupy every slot, the worker fetching the
+                offset the consumer currently needs must still proceed.
+                """
+                while off != offset_bytes:
+                    try:
+                        await asyncio.wait_for(buffer_slots.acquire(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        continue
+                    return True
+                return False
 
             async def _acq_chunk(off: int, n: int) -> bool:
                 """Reserve ``n`` budget bytes for fetching ``off``.
@@ -1624,6 +1661,9 @@ class Client(Methods):
                                 ),
                                 sleep_threshold=30,
                             )
+                            if not isinstance(r, raw.types.upload.File):
+                                msg = f"unexpected {type(r).__name__}"
+                                raise TypeError(msg)
                             chunk = r.bytes
                             if not chunk:
                                 return
@@ -1712,99 +1752,113 @@ class Client(Methods):
                             except asyncio.QueueEmpty:
                                 return
 
-                            # Budget-gated fetch with FloodWait retry. Uses
-                            # Session.send (not invoke) so every FloodWait —
-                            # not just ones over sleep_threshold — reaches the
-                            # lane's RequestGate, which halves its concurrency
-                            # and lets the account cool off. The reservation
-                            # is released for the sleep so other streams
-                            # aren't starved by our rate-limit pause.
                             chunk_data = None
+                            slotted = await _acq_slot(off)
                             budgeted = await _acq_chunk(off, chunk_size)
-                            for attempt in range(5):
-                                await lane_gate.acquire()
-                                try:
-                                    with contextlib.suppress(
-                                        asyncio.TimeoutError
-                                    ):
-                                        await asyncio.wait_for(
-                                            s.is_started.wait(), 10
+
+                            async def _release_reservations() -> None:
+                                nonlocal budgeted, slotted
+                                if budgeted:
+                                    await _rel(chunk_size)
+                                    budgeted = False
+                                if slotted:
+                                    buffer_slots.release()
+                                    slotted = False
+
+                            try:
+                                for attempt in range(5):
+                                    flood_error = None
+                                    flood = False
+                                    pressure = False
+
+                                    await lane_gate.acquire()
+                                    try:
+                                        t0 = time.monotonic()
+                                        rr = await s.invoke(
+                                            raw.functions.upload.GetFile(
+                                                location=lane_location,
+                                                offset=off,
+                                                limit=chunk_size,
+                                            ),
+                                            timeout=Session.MEDIA_WAIT_TIMEOUT,
+                                            sleep_threshold=0,
                                         )
-                                    t0 = time.monotonic()
-                                    rr = await s.send(
-                                        raw.functions.upload.GetFile(
-                                            location=lane_location,
-                                            offset=off,
-                                            limit=chunk_size,
-                                        ),
-                                        timeout=30,
-                                    )
-                                    if not isinstance(
-                                        rr, raw.types.upload.File
-                                    ):
-                                        msg = f"unexpected {type(rr).__name__}"
-                                        raise TypeError(msg)
-                                except (FloodWait, FloodPremiumWait) as e:
-                                    await lane_gate.release(flood=True)
-                                    if budgeted:
-                                        await _rel(chunk_size)
-                                        budgeted = False
-                                    if attempt == 4:
-                                        raise
-                                    wait = min(e.value, 300)
-                                    log.warning(
-                                        f"[{self.name}] FloodWait {wait}s on "
-                                        f"GetFile (offset {off}), retry "
-                                        f"{attempt + 1}/4"
-                                    )
-                                    await asyncio.sleep(wait)
-                                    budgeted = await _acq_chunk(
-                                        off, chunk_size
-                                    )
-                                except Exception:
-                                    await lane_gate.release()
-                                    if budgeted:
-                                        await _rel(chunk_size)
-                                        budgeted = False
-                                    raise
-                                else:
-                                    await lane_gate.release(
-                                        pressure=(
-                                            time.monotonic() - t0 > 1.5
+                                        if not isinstance(
+                                            rr, raw.types.upload.File
+                                        ):
+                                            msg = f"unexpected {type(rr).__name__}"
+                                            raise TypeError(msg)
+                                        pressure = time.monotonic() - t0 > 1.5
+                                    except (FloodWait, FloodPremiumWait) as e:
+                                        flood = True
+                                        flood_error = e
+                                    finally:
+                                        await lane_gate.release(
+                                            flood=flood,
+                                            pressure=pressure,
                                         )
-                                    )
+
+                                    if flood_error is not None:
+                                        if attempt == 4:
+                                            raise flood_error
+
+                                        wait = min(flood_error.value, 300)
+                                        log.warning(
+                                            f"[{self.name}] FloodWait {wait}s on "
+                                            f"GetFile (offset {off}), retry "
+                                            f"{attempt + 1}/4"
+                                        )
+                                        await _release_reservations()
+                                        await asyncio.sleep(wait)
+                                        slotted = await _acq_slot(off)
+                                        budgeted = await _acq_chunk(
+                                            off, chunk_size
+                                        )
+                                        continue
+
                                     chunk_data = rr.bytes
                                     break
+                            except BaseException:
+                                await _release_reservations()
+                                raise
 
-                            received[off] = (chunk_data, budgeted)
+                            received[off] = (chunk_data, budgeted, slotted)
                             data_ready.set()
 
                             if len(chunk_data) < chunk_size:
                                 return
 
-                    tasks = [
-                        asyncio.ensure_future(_worker(i))
-                        for i in range(n_parallel)
-                    ]
+                    tasks = []
+                    for i in range(n_parallel):
+                        task = asyncio.ensure_future(_worker(i))
+                        task.add_done_callback(lambda _t: data_ready.set())
+                        tasks.append(task)
 
                     try:
                         while current < total:
                             while offset_bytes not in received:
                                 for t in tasks:
                                     if t.done():
+                                        if t.cancelled():
+                                            continue
                                         exc = t.exception()
                                         if exc and not isinstance(
                                             exc, asyncio.CancelledError
                                         ):
                                             raise exc
                                 if all(t.done() for t in tasks):
-                                    return
+                                    raise OSError(
+                                        "download workers stopped before "
+                                        f"offset {offset_bytes} was delivered"
+                                    )
                                 await data_ready.wait()
                                 data_ready.clear()
 
-                            chunk, budgeted = received.pop(offset_bytes)
+                            chunk, budgeted, slotted = received.pop(offset_bytes)
                             if budgeted:
                                 await _rel(chunk_size)
+                            if slotted:
+                                buffer_slots.release()
                             yield chunk
                             current += 1
                             offset_bytes += chunk_size
@@ -1821,6 +1875,13 @@ class Client(Methods):
                         for t in tasks:
                             if not t.done():
                                 t.cancel()
+                        if tasks:
+                            with contextlib.suppress(asyncio.TimeoutError):
+                                await asyncio.wait_for(
+                                    asyncio.gather(*tasks, return_exceptions=True),
+                                    timeout=10,
+                                )
+                        buffer_slots.release_all()
 
                 elif isinstance(r, raw.types.upload.FileCdnRedirect):
                     cdn_session = Session(
@@ -1917,10 +1978,6 @@ class Client(Methods):
                         raise
                     finally:
                         await cdn_session.stop()
-            except pyrogram.StopTransmission:
-                raise
-            except Exception as e:
-                log.exception(e)
             finally:
                 # Balance any reservations still held — buffered chunks never
                 # consumed, a fetch in flight at GeneratorExit, etc.

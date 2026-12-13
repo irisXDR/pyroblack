@@ -1,0 +1,131 @@
+import asyncio
+
+import pytest
+
+from pyrogram import Client, raw
+from pyrogram.file_id import FileId, FileType
+
+CHUNK = 1024 * 1024
+FILE_SIZE = CHUNK * 3
+
+
+def make_file_id():
+    return FileId(
+        file_type=FileType.DOCUMENT,
+        dc_id=1,
+        media_id=1,
+        access_hash=1,
+    )
+
+
+class FakeMediaSession:
+    def __init__(self, fail_offsets=()):
+        self.fail_offsets = set(fail_offsets)
+
+    async def invoke(self, query, **kwargs):
+        if query.offset in self.fail_offsets:
+            raise OSError("injected worker failure")
+        size = max(0, min(query.limit, FILE_SIZE - query.offset))
+        return raw.types.upload.File(
+            type=raw.types.storage.FileUnknown(),
+            mtime=0,
+            bytes=b"x" * size,
+        )
+
+
+def make_client(monkeypatch, session):
+    client = Client("download_integrity_test", api_id=1, api_hash="hash", in_memory=True)
+
+    async def fake_pool(dc_id, n):
+        return [session]
+
+    monkeypatch.setattr(client, "_get_media_session_pool", fake_pool)
+    return client
+
+
+@pytest.mark.asyncio
+async def test_parallel_worker_failure_raises_instead_of_deadlocking(monkeypatch):
+    session = FakeMediaSession(fail_offsets={CHUNK})
+    client = make_client(monkeypatch, session)
+
+    async def collect():
+        async for _ in client.get_file(
+            make_file_id(), file_size=FILE_SIZE, chunk_size=CHUNK
+        ):
+            pass
+
+    with pytest.raises(OSError, match="injected worker failure"):
+        await asyncio.wait_for(collect(), timeout=5)
+
+    client.executor.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_handle_download_does_not_promote_incomplete_file(monkeypatch, tmp_path):
+    session = FakeMediaSession(fail_offsets={CHUNK})
+    client = make_client(monkeypatch, session)
+
+    with pytest.raises(OSError):
+        await client.handle_download(
+            (make_file_id(), tmp_path, "partial.bin", False, FILE_SIZE, None, ())
+        )
+
+    assert not (tmp_path / "partial.bin").exists()
+    assert not (tmp_path / "partial.bin.temp").exists()
+    client.executor.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_handle_download_accepts_exact_file(monkeypatch, tmp_path):
+    session = FakeMediaSession()
+    client = make_client(monkeypatch, session)
+
+    result = await client.handle_download(
+        (make_file_id(), tmp_path, "exact.bin", False, FILE_SIZE, None, ())
+    )
+
+    assert result == str(tmp_path / "exact.bin")
+    assert (tmp_path / "exact.bin").stat().st_size == FILE_SIZE
+    client.executor.shutdown(wait=False)
+
+
+class CountingFakeMediaSession(FakeMediaSession):
+    def __init__(self, file_size):
+        super().__init__()
+        self.file_size = file_size
+        self.calls = 0
+
+    async def invoke(self, query, **kwargs):
+        self.calls += 1
+        size = max(0, min(query.limit, self.file_size - query.offset))
+        return raw.types.upload.File(
+            type=raw.types.storage.FileUnknown(),
+            mtime=0,
+            bytes=b"x" * size,
+        )
+
+
+@pytest.mark.asyncio
+async def test_parallel_download_readahead_is_bounded(monkeypatch):
+    small_chunk = 4096
+    file_size = small_chunk * 200
+    session = CountingFakeMediaSession(file_size)
+    client = make_client(monkeypatch, session)
+
+    stream = client.get_file(
+        make_file_id(), file_size=file_size, chunk_size=small_chunk
+    )
+    first = await stream.__anext__()
+    second = await stream.__anext__()
+    assert len(first) == len(second) == small_chunk
+
+    await asyncio.sleep(0.2)
+
+    # 200 chunks are available and the fake responds immediately. An
+    # unbounded worker pool would request nearly all of them while the
+    # consumer is suspended; the mandatory read-ahead budget must cap that
+    # close to MAX_READ_AHEAD_CHUNKS (64) plus already consumed chunks.
+    assert session.calls <= 70
+
+    await stream.aclose()
+    client.executor.shutdown(wait=False)
