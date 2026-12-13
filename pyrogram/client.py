@@ -1325,11 +1325,15 @@ class Client(Methods):
         downloaded_bytes = 0
 
         try:
-            async for chunk in self.get_file(
+            stream = self.get_file(
                 file_id, file_size, 0, 0, progress, progress_args
-            ):
-                file.write(chunk)
-                downloaded_bytes += len(chunk)
+            )
+            try:
+                async for chunk in stream:
+                    file.write(chunk)
+                    downloaded_bytes += len(chunk)
+            finally:
+                await stream.aclose()
 
             if file_size > 0 and downloaded_bytes != file_size:
                 raise PartialDownloadError(

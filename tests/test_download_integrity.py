@@ -251,3 +251,33 @@ async def test_iter_download_exact_range_closes_underlying_stream(monkeypatch):
     assert bytes(received) == expected
     assert client._media_pool_demand == {}
     client.executor.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_handle_download_cancellation_closes_stream(monkeypatch, tmp_path):
+    client = make_client(monkeypatch, FakeMediaSession())
+    closed = False
+
+    async def fake_get_file(*args, **kwargs):
+        nonlocal closed
+        try:
+            yield b"x" * 4096
+            await asyncio.sleep(60)
+        finally:
+            closed = True
+
+    monkeypatch.setattr(client, "get_file", fake_get_file)
+    task = asyncio.create_task(
+        client.handle_download(
+            (make_file_id(), tmp_path, "cancelled.bin", False, FILE_SIZE, None, ())
+        )
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert closed
+    assert not (tmp_path / "cancelled.bin.temp").exists()
+    assert client._media_pool_demand == {}
+    client.executor.shutdown(wait=False)
