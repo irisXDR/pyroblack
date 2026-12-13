@@ -42,18 +42,18 @@ api-preview:
 	cd compiler/errors && ../../$(PYTHON) compiler.py
 
 verify-api:
-	@tmp=$$(mktemp -d); trap "rm -rf $$tmp" EXIT; \
-	make api >/dev/null; \
+	@set -e; tmp=$$(mktemp -d); trap "rm -rf $$tmp" EXIT; \
+	$(MAKE) api >/dev/null; \
 	find pyrogram/raw -type f -print0 | sort -z | xargs -0 sha256sum > $$tmp/stable.1; \
-	make api >/dev/null; \
+	$(MAKE) api >/dev/null; \
 	find pyrogram/raw -type f -print0 | sort -z | xargs -0 sha256sum > $$tmp/stable.2; \
 	diff -u $$tmp/stable.1 $$tmp/stable.2; \
-	make api-preview >/dev/null; \
+	$(MAKE) api-preview >/dev/null; \
 	find pyrogram/raw -type f -print0 | sort -z | xargs -0 sha256sum > $$tmp/preview.1; \
-	make api-preview >/dev/null; \
+	$(MAKE) api-preview >/dev/null; \
 	find pyrogram/raw -type f -print0 | sort -z | xargs -0 sha256sum > $$tmp/preview.2; \
 	diff -u $$tmp/preview.1 $$tmp/preview.2; \
-	make api >/dev/null
+	$(MAKE) api >/dev/null
 
 docs-live:
 	make clean-docs
