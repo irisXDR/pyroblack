@@ -766,9 +766,12 @@ class Client(Methods):
                 pool = self.media_session_pools.get(dc_id) or []
                 keep = []
 
+                leased = self._media_pool_demand.get(dc_id, 0) > 0
+
                 for session in pool:
                     if (
-                        session.results
+                        leased
+                        or session.results
                         or session.is_restarting
                         or now - session.last_used < idle_timeout
                     ):

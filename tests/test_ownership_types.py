@@ -54,3 +54,42 @@ async def test_media_pool_lease_releases_demand_exactly_once():
     await lease.__aexit__(None, None, None)
     assert client._media_pool_demand == {}
     assert client.requests == [(2, 3)]
+
+
+@pytest.mark.asyncio
+async def test_media_pool_lease_protects_pool_from_reaper():
+    import time
+
+    from pyrogram.client import Client
+
+    class Session:
+        def __init__(self):
+            self.results = {}
+            self.is_restarting = False
+            self.last_used = time.monotonic() - 3600
+            self.stopped = False
+
+        async def stop(self):
+            self.stopped = True
+
+    class Harness:
+        MEDIA_SESSION_IDLE_TIMEOUT = 1
+
+        def __init__(self):
+            self.session = Session()
+            self.media_session_pools = {2: [self.session]}
+            self._media_sessions_locks = {2: asyncio.Lock()}
+            self.media_sessions = {}
+            self._media_pool_demand = {2: 1}
+
+    harness = Harness()
+    reaped = await Client.reap_media_sessions(harness)
+    assert reaped == 0
+    assert not harness.session.stopped
+    assert harness.media_session_pools[2] == [harness.session]
+
+    harness._media_pool_demand.clear()
+    reaped = await Client.reap_media_sessions(harness)
+    assert reaped == 1
+    assert harness.session.stopped
+    assert harness.media_session_pools == {}

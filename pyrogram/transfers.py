@@ -232,10 +232,16 @@ class DownloadTransfer:
                     return True
                 return False
 
+            pool_leases = contextlib.AsyncExitStack()
+            first_lease = client._media_pool(dc_id, 1)
+            first_lease_open = False
+
             try:
                 # Reuse the persistent media pool (same pool as uploads) so a
                 # download doesn't pay a full TCP+auth handshake every time.
-                pool = await client._get_media_session_pool(dc_id, 1)
+                first_pool_task = await first_lease.__aenter__()
+                first_lease_open = True
+                pool = await first_pool_task
                 session = pool[0]
 
                 await _acq(chunk_size)
@@ -357,16 +363,26 @@ class DownloadTransfer:
                                 f"{getattr(aux_client, 'name', '?')}: {e}"
                             )
 
+                    # The first-chunk probe lease is only needed until the
+                    # parallel lane leases below exist. Closing it here avoids
+                    # counting one permanent extra demand slot for the rest of
+                    # a multi-gibibyte transfer.
+                    if first_lease_open:
+                        await first_lease.__aexit__(None, None, None)
+                        first_lease_open = False
+
                     n_lanes = len(lane_fids)
                     per_lane = max(1, math.ceil(n_parallel / n_lanes))
                     lanes = []
                     for lane_client, lane_fid in lane_fids:
+                        lane_pool_task = await pool_leases.enter_async_context(
+                            lane_client._media_pool(lane_fid.dc_id, per_lane)
+                        )
+                        lane_pool = await lane_pool_task
                         lanes.append(
                             (
                                 lane_client._file_location(lane_fid),
-                                await lane_client._get_media_session_pool(
-                                    lane_fid.dc_id, per_lane
-                                ),
+                                lane_pool,
                                 lane_client._get_request_gate(
                                     lane_fid.dc_id, per_lane
                                 ),
@@ -664,6 +680,10 @@ class DownloadTransfer:
                     finally:
                         await cdn_session.stop()
             finally:
+                if first_lease_open:
+                    await first_lease.__aexit__(None, None, None)
+                await pool_leases.aclose()
+
                 # Balance any reservations still held — buffered chunks never
                 # consumed, a fetch in flight at GeneratorExit, etc.
                 if held[0] > 0:

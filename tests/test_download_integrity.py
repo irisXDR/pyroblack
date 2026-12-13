@@ -93,6 +93,7 @@ async def test_handle_download_accepts_exact_file(monkeypatch, tmp_path):
     assert stats["fetched_chunks"] == 3
     assert stats["yielded_chunks"] == 3
     assert stats["byte_budget_total"] == 0
+    assert client._media_pool_demand == {}
     client.executor.shutdown(wait=False)
 
 
