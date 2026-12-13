@@ -56,4 +56,23 @@ written to connection logs.
 
 Plain 16-byte secrets use abridged obfuscated2 framing. ``dd``-prefixed 17-byte secrets use random-padded intermediate
 framing. ``ee`` secrets additionally perform the TDLib-compatible fake-TLS greeting and carry the stream inside TLS-like
-records. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for production configurations.
+records.
+
+WEB relay
+---------
+
+The tdesktop-compatible hosted WEB relay carrier is available with ``scheme="web"``. It uses the canonical relay
+hostname, derived bridge capability, framed uplink posts, long-poll downlink, flow-control windows, ping/pong and
+session teardown from the WEB proxy plan. It accepts plain or ``dd`` MTProxy secrets; ``ee`` fake-TLS is meaningless on
+this carrier because the relay does not add the inner fake-TLS records.
+
+.. code-block:: python
+
+    proxy = {
+        "scheme": "web",
+        "hostname": "relay.example.com",
+        "secret": "0123456789abcdef0123456789abcdef",
+    }
+
+    app = Client("my_account", proxy=proxy)
+    app.run()

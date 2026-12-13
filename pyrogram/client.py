@@ -141,7 +141,7 @@ class Client(Methods):
             The *username* and *password* can be omitted if the proxy doesn't require authorization.
             Classic MTProxy is supported with *dict(scheme="mtproxy", hostname="11.22.33.44", port=443, secret="...")*;
             secrets are accepted as hex/base64 and are never included in connection log lines. Plain,
-            ``dd`` random-padding, and ``ee`` fake-TLS secrets are supported.
+            ``dd`` random-padding, and ``ee`` fake-TLS secrets are supported. ``web`` selects the hosted WEB relay carrier with a plain or dd secret.
 
         test_mode (``bool``, *optional*):
             Enable or disable login to the test servers.

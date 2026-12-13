@@ -78,7 +78,7 @@ class Connection:
         else:
             self.address = DataCenter(dc_id, test_mode, ipv6, media)
         self.mode = protocol_factory or self.MODES.get(mode, TCPAbridged)
-        if proxy and proxy.get("scheme", "").lower() == "mtproxy":
+        if proxy and proxy.get("scheme", "").lower() in {"mtproxy", "web"}:
             # A stock MTProxy expects obfuscated2 framing; the secret selects
             # both the keys and whether padded-intermediate frames are required.
             from .transport.tcp.tcp_mtproxy_abridged import mtproxy_uses_random_padding

@@ -223,7 +223,10 @@ class TCPMTProxyAbridged(TCPAbridgedO):
 
         if domain is None:
             await TCP.send(self, header)
-            log.info("Using classic MTProxy %s", self.proxy.get("hostname"))
+            if self.proxy.get("scheme", "").lower() == "web":
+                log.info("Using WEB relay %s", self.proxy.get("hostname"))
+            else:
+                log.info("Using classic MTProxy %s", self.proxy.get("hostname"))
         else:
             await self._greet_fake_tls_proxy(domain=domain, secret=secret)
             records = FakeTlsRecords(self._read_raw, prologue=header)

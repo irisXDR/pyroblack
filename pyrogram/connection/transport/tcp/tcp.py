@@ -41,6 +41,8 @@ except ImportError as e:
 
 from pyrogram import utils
 
+from .web_proxy_carrier import WebProxyCarrier
+
 log = logging.getLogger(__name__)
 
 # pyroblack <= 2.7.6 exported these two names, and third-party transports import
@@ -93,6 +95,8 @@ class TCP:
         self.loop = loop or utils.get_event_loop()
         self.proxy = proxy
 
+        self.web_carrier = None
+
         if crypto_executor is not None:
             self.crypto_executor = crypto_executor
             self._owns_crypto_executor = False
@@ -107,7 +111,7 @@ class TCP:
             hostname = proxy.get("hostname")
             scheme = proxy.get("scheme", "").lower()
 
-            if scheme == "mtproxy":
+            if scheme in {"mtproxy", "web"}:
                 # MTProxy is not a SOCKS/HTTP relay: the proxy itself is the TCP
                 # endpoint and the MTProto obfuscated2 stream is spoken through it.
                 self.socket = socket.socket(
@@ -144,10 +148,59 @@ class TCP:
             )
             self.socket.setblocking(False)
 
+    @staticmethod
+    def _canonical_web_hostname(hostname: str) -> str:
+        hostname = hostname.strip().rstrip(".")
+        if not hostname:
+            msg = "WEB proxy hostname is empty"
+            raise ValueError(msg)
+        try:
+            ipaddress.ip_address(hostname)
+        except ValueError:
+            pass
+        else:
+            msg = "WEB proxy hostname must not be an IP literal"
+            raise ValueError(msg)
+        try:
+            canonical = hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError as e:
+            msg = "WEB proxy hostname is not a valid DNS name"
+            raise ValueError(msg) from e
+        if "." not in canonical:
+            msg = "WEB proxy hostname must not be a single-label name"
+            raise ValueError(msg)
+        return canonical
+
     async def connect(self, address: tuple) -> None:
-        using_mtproxy = (
-            self.proxy and self.proxy.get("scheme", "").lower() == "mtproxy"
-        )
+        proxy_scheme = self.proxy.get("scheme", "").lower() if self.proxy else ""
+        using_mtproxy = proxy_scheme == "mtproxy"
+        using_web_proxy = proxy_scheme == "web"
+
+        if using_web_proxy:
+            # Imported lazily: the MTProxy transport module itself subclasses TCP.
+            from .tcp_mtproxy_abridged import (
+                decode_mtproxy_secret,
+                mtproxy_fake_tls_domain,
+            )
+
+            encoded_secret = self.proxy.get("secret", "")
+            if mtproxy_fake_tls_domain(encoded_secret) is not None:
+                msg = "WEB relay cannot carry ee fake-TLS secrets"
+                raise ValueError(msg)
+
+            hostname = self._canonical_web_hostname(self.proxy.get("hostname", ""))
+            carrier = WebProxyCarrier(
+                hostname,
+                secret=decode_mtproxy_secret(encoded_secret),
+            )
+            # The carrier's HTTP requests, long poll and welcome handshake each
+            # carry their own protocol timeouts; wrapping the sum in the short
+            # TCP connect timeout would cut a valid relay handshake short.
+            await carrier.start()
+            self.web_carrier = carrier
+            self.is_connected = True
+            return
+
         if using_mtproxy:
             # Let asyncio/getaddrinfo choose the proxy address family. The
             # ``ipv6`` setting describes Telegram DC preference, not the
@@ -204,6 +257,13 @@ class TCP:
     async def close(self) -> None:
         self.is_connected = False
 
+        if self.web_carrier is not None:
+            carrier, self.web_carrier = self.web_carrier, None
+            try:
+                await carrier.close()
+            except Exception as e:
+                log.info("WEB proxy close exception: %s %s", type(e).__name__, e)
+
         try:
             if self.writer is not None:
                 self.writer.close()
@@ -222,6 +282,14 @@ class TCP:
         write under the same lock. Keeping the raw write separate prevents a
         subclass from deadlocking on the non-reentrant asyncio lock.
         """
+        if self.web_carrier is not None:
+            try:
+                await self.web_carrier.send(data)
+            except Exception as e:
+                log.info("Send exception: %s %s", type(e).__name__, e)
+                raise OSError(e)
+            return
+
         if not self.is_connected or self.writer is None:
             raise OSError("Connection closed")
 
@@ -239,6 +307,9 @@ class TCP:
     async def recv(self, length: int = 0):
         if length <= 0:
             return b""
+
+        if self.web_carrier is not None:
+            return await self.web_carrier.recv(length)
 
         chunks = []
         received = 0
