@@ -102,3 +102,22 @@ the Telethon format in pyroblack. Here's an example on how to do it:
         print(await app.get_me())
 
 And as you can see, it's working perfectly fine, removing just another barrier between the libraries.
+
+Hybrid remote-backed storage
+----------------------------
+
+``HybridStorage`` is a local-first storage engine for applications that need a
+shared or remote backing store without paying network latency on every peer
+lookup. Reads come from a local SQLite cache. Authentication and update-state
+writes are mirrored synchronously because losing either can force re-login or
+restart update-gap recovery; peer and username cache rows are mirrored through
+a bounded background queue.
+
+The backend may be any object implementing :class:`pyrogram.storage.Storage`,
+so applications can adapt Redis, SQL, or another service without PyroBlack
+depending on those drivers. If the backend implements ``iter_peers(limit=...)``,
+rows are warmed into the local cache when opened.
+
+If the mirror queue fills, cache-only peer mirror writes are dropped and counted
+in ``dropped_backend_writes``. A hard kill can still lose writes that have not
+drained; call ``close()`` during orderly shutdown.

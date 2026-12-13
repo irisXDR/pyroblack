@@ -44,6 +44,15 @@ network distance, flood control, DC load, storage, and account type.
 The JSON output includes Python/platform details, payload size, iterations, mean/median latency and MiB/s so results
 can be compared across machines and releases without relying on unsupported marketing multipliers.
 
+Crypto backend selection
+------------------------
+
+The ``auto`` crypto mode prefers ``TgCrypto-pyroblack`` and falls back to the
+pure-Python implementation. ``PYROBLACK_CRYPTO_BACKEND`` can force
+``tgcrypto``, ``warpcrypto``, or ``pyaes``. WarpCrypto remains opt-in rather
+than replacing the established default automatically; benchmark both native
+backends on the target machine before selecting it for a deployment.
+
 uvloop
 ------
 
