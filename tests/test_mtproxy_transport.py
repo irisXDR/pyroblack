@@ -7,6 +7,11 @@ from pyrogram.connection.transport.tcp.tcp_mtproxy_abridged import (
     TCPMTProxyAbridged,
     decode_mtproxy_secret,
 )
+from pyrogram.connection.transport.tcp.tcp_mtproxy_abridged import (
+    mtproxy_bare_secret,
+    mtproxy_fake_tls_domain,
+    mtproxy_uses_random_padding,
+)
 from pyrogram.connection.transport.tcp.tcp_mtproxy_padded_intermediate import (
     TCPMTProxyPaddedIntermediate,
 )
@@ -27,9 +32,13 @@ def test_mtproxy_secret_validation_modes():
     # A 16-byte key that happens to start with dd is still a plain key.
     plain = decode_mtproxy_secret("dd" + "00" * 15)
     assert len(plain) == 16
+    assert mtproxy_bare_secret("dd" + "00" * 15) == plain
 
-    with pytest.raises(ValueError, match="fake-TLS"):
-        decode_mtproxy_secret("ee" + "00" * 16 + "example.com".encode().hex())
+    fake_tls = decode_mtproxy_secret("ee" + "00" * 16 + "example.com".encode().hex())
+    assert fake_tls[-11:] == b"example.com"
+
+    with pytest.raises(ValueError, match="non-ASCII"):
+        decode_mtproxy_secret("ee" + "00" * 16 + "ff")
     with pytest.raises(ValueError, match="must decode"):
         decode_mtproxy_secret("00" * 8)
     with pytest.raises(ValueError, match="hex, base64url"):
@@ -67,6 +76,23 @@ def test_connection_selects_padded_transport_for_dd_secret():
         "hostname": "proxy.invalid",
         "port": 443,
         "secret": "dd" + "00" * 16,
+    }
+    connection = Connection(2, False, False, proxy)
+    assert connection.mode is TCPMTProxyPaddedIntermediate
+
+
+
+def test_fake_tls_secret_metadata_and_key_material():
+    encoded = "ee" + "11" * 16 + "example.com".encode().hex()
+    assert mtproxy_fake_tls_domain(encoded) == "example.com"
+    assert mtproxy_bare_secret(encoded) == b"\x11" * 16
+    assert mtproxy_uses_random_padding(encoded)
+
+    proxy = {
+        "scheme": "mtproxy",
+        "hostname": "proxy.invalid",
+        "port": 443,
+        "secret": encoded,
     }
     connection = Connection(2, False, False, proxy)
     assert connection.mode is TCPMTProxyPaddedIntermediate

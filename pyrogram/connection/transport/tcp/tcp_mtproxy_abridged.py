@@ -5,17 +5,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import logging
 import os
+import time
 from typing import TYPE_CHECKING
 
-from pyrogram.crypto import aes
+from pyrogram.crypto import aes, faketls
 
 from .tcp import TCP
 from .tcp_abridged_o import TCPAbridgedO
+from .faketls_records import (
+    GREETING_RESPONSE_PREFIXES,
+    RECORD_LENGTH_SIZE,
+    FakeTlsRecords,
+)
 
 if TYPE_CHECKING:
     import asyncio
@@ -30,8 +37,8 @@ def decode_mtproxy_secret(secret: str | bytes) -> bytes:
     """Decode a classic hex/base64 MTProxy secret without logging it.
 
     Plain secrets are exactly 16 bytes. Random-padding secrets carry a ``dd``
-    marker and are 17 bytes. ``ee`` fake-TLS secrets are recognised and fail
-    explicitly until that carrier mode is implemented.
+    marker and are 17 bytes. Fake-TLS secrets carry an ``ee`` marker, a 16-byte
+    key, and an ASCII SNI domain.
     """
     if isinstance(secret, bytes):
         encoded = secret
@@ -56,8 +63,13 @@ def decode_mtproxy_secret(secret: str | bytes) -> bytes:
     ):
         return decoded
     if len(decoded) > OBFUSCATED2_SECRET_SIZE + 1 and decoded[:1] == b"\xee":
-        msg = "ee MTProxy secrets require the fake-TLS transport"
-        raise ValueError(msg)
+        domain = decoded[OBFUSCATED2_SECRET_SIZE + 1 :]
+        try:
+            domain.decode("ascii")
+        except UnicodeDecodeError as e:
+            msg = "ee MTProxy secret carries a non-ASCII SNI domain"
+            raise ValueError(msg) from e
+        return decoded
 
     msg = (
         "MTProxy secret must decode to 16 bytes (plain), 17 with a dd marker, "
@@ -68,7 +80,59 @@ def decode_mtproxy_secret(secret: str | bytes) -> bytes:
 
 def mtproxy_uses_random_padding(secret: str | bytes) -> bool:
     decoded = decode_mtproxy_secret(secret)
-    return len(decoded) == OBFUSCATED2_SECRET_SIZE + 1 and decoded[:1] == b"\xdd"
+    return len(decoded) > OBFUSCATED2_SECRET_SIZE and decoded[:1] in {b"\xdd", b"\xee"}
+
+
+def mtproxy_fake_tls_domain(secret: str | bytes) -> str | None:
+    decoded = decode_mtproxy_secret(secret)
+    if len(decoded) > OBFUSCATED2_SECRET_SIZE + 1 and decoded[:1] == b"\xee":
+        return decoded[OBFUSCATED2_SECRET_SIZE + 1 :].decode("ascii")
+    return None
+
+
+def mtproxy_bare_secret(secret: str | bytes) -> bytes:
+    decoded = decode_mtproxy_secret(secret)
+    if len(decoded) > OBFUSCATED2_SECRET_SIZE and decoded[:1] in {b"\xdd", b"\xee"}:
+        return decoded[1 : OBFUSCATED2_SECRET_SIZE + 1]
+    return decoded
+
+
+class _FakeTlsReader:
+    def __init__(self, records: FakeTlsRecords):
+        self._records = records
+
+    async def readexactly(self, length: int) -> bytes:
+        data = await self._records.recv(length)
+        if data is None:
+            raise asyncio.IncompleteReadError(bytes(), length)
+        return data
+
+
+class _FakeTlsWriter:
+    def __init__(self, writer, records: FakeTlsRecords):
+        self._writer = writer
+        self._records = records
+
+    def write(self, data: bytes) -> None:
+        self._writer.write(self._records.wrap(data))
+
+    async def drain(self) -> None:
+        await self._writer.drain()
+
+    def close(self) -> None:
+        self._writer.close()
+
+    def is_closing(self) -> bool:
+        return self._writer.is_closing()
+
+    async def wait_closed(self) -> None:
+        await self._writer.wait_closed()
+
+    def get_extra_info(self, name: str, default=None):
+        return self._writer.get_extra_info(name, default)
+
+    def write_eof(self) -> None:
+        self._writer.write_eof()
 
 
 class TCPMTProxyAbridged(TCPAbridgedO):
@@ -92,10 +156,8 @@ class TCPMTProxyAbridged(TCPAbridgedO):
             msg = "MTProxy transport requires a protocol dc_id"
             raise ValueError(msg)
 
-        secret = decode_mtproxy_secret(self.proxy.get("secret", ""))
-        if len(secret) == OBFUSCATED2_SECRET_SIZE + 1:
-            # The dd marker selects padded framing and is not key material.
-            secret = secret[1:]
+        encoded_secret = self.proxy.get("secret", "")
+        secret = mtproxy_bare_secret(encoded_secret)
 
         while True:
             nonce = bytearray(os.urandom(64))
@@ -122,11 +184,49 @@ class TCPMTProxyAbridged(TCPAbridgedO):
         nonce[56:64] = aes.ctr256_encrypt(bytes(nonce), *self.encrypt)[56:64]
         return bytes(nonce)
 
+    async def _read_raw(self, length: int) -> bytes | None:
+        try:
+            return await self._raw_reader.readexactly(length)
+        except asyncio.IncompleteReadError:
+            return None
+
+    async def _greet_fake_tls_proxy(self, *, domain: str, secret: bytes) -> None:
+        hello = faketls.build_client_hello(
+            domain=domain,
+            secret=secret,
+            unix_time=int(time.time()),
+        )
+        self._raw_writer.write(hello.record)
+        await self._raw_writer.drain()
+
+        response = await self._read_greeting_response()
+        if not faketls.server_hello_is_authentic(
+            response,
+            secret=secret,
+            client_random=hello.random,
+        ):
+            msg = "fake-TLS: proxy answered without knowing the secret"
+            raise OSError(msg)
+
     async def connect(self, address: tuple) -> None:
         # TCP.connect has already connected to the proxy address for the
         # mtproxy scheme. The address argument remains the Telegram DC address
         # and is intentionally not dialed directly.
         await TCP.connect(self, address)
+        self._raw_reader = self.reader
+        self._raw_writer = self.writer
+
         header = self._build_header()
-        await TCP.send(self, header)
-        log.info("Using classic MTProxy %s", self.proxy.get("hostname"))
+        encoded_secret = self.proxy.get("secret", "")
+        secret = mtproxy_bare_secret(encoded_secret)
+        domain = mtproxy_fake_tls_domain(encoded_secret)
+
+        if domain is None:
+            await TCP.send(self, header)
+            log.info("Using classic MTProxy %s", self.proxy.get("hostname"))
+        else:
+            await self._greet_fake_tls_proxy(domain=domain, secret=secret)
+            records = FakeTlsRecords(self._read_raw, prologue=header)
+            self.reader = _FakeTlsReader(records)
+            self.writer = _FakeTlsWriter(self._raw_writer, records)
+            log.info("Using fake-TLS MTProxy %s", self.proxy.get("hostname"))

@@ -55,5 +55,5 @@ written to connection logs.
     app.run()
 
 Plain 16-byte secrets use abridged obfuscated2 framing. ``dd``-prefixed 17-byte secrets use random-padded intermediate
-framing. ``ee`` fake-TLS secrets are currently rejected explicitly rather than being silently interpreted as classic
-secrets. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for production configurations.
+framing. ``ee`` secrets additionally perform the TDLib-compatible fake-TLS greeting and carry the stream inside TLS-like
+records. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for production configurations.
