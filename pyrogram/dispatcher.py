@@ -80,12 +80,15 @@ from pyrogram.raw.types import (
     UpdateDeleteChannelMessages,
     UpdateDeleteMessages,
     UpdateEditChannelMessage,
+    UpdateEditEphemeralMessage,
     UpdateEditMessage,
     UpdateInlineBotCallbackQuery,
     UpdateManagedBot,
     UpdateMessagePoll,
     UpdateMessagePollVote,
+    UpdateDeleteEphemeralMessages,
     UpdateNewChannelMessage,
+    UpdateNewEphemeralMessage,
     UpdateNewMessage,
     UpdateNewScheduledMessage,
     UpdateStory,
@@ -104,16 +107,19 @@ class Dispatcher:
         UpdateNewChannelMessage,
         UpdateNewScheduledMessage,
         UpdateBotNewBusinessMessage,
+        UpdateNewEphemeralMessage,
     )
     EDIT_MESSAGE_UPDATES = (
         UpdateEditMessage,
         UpdateEditChannelMessage,
         UpdateBotEditBusinessMessage,
+        UpdateEditEphemeralMessage,
     )
     DELETE_MESSAGES_UPDATES = (
         UpdateDeleteMessages,
         UpdateDeleteChannelMessages,
         UpdateBotDeleteBusinessMessage,
+        UpdateDeleteEphemeralMessages,
     )
     CALLBACK_QUERY_UPDATES = (
         UpdateBotCallbackQuery,

@@ -37,6 +37,7 @@ from .delete_direct_messages_chat_topic_history import (
 )
 from .delete_messages import DeleteMessages
 from .delete_poll_option import DeletePollOption
+from .delete_scheduled_messages import DeleteScheduledMessages
 from .download_media import DownloadMedia
 from .edit_cached_media import EditCachedMedia
 from .edit_inline_caption import EditInlineCaption
@@ -102,6 +103,7 @@ from .send_poll import SendPoll
 from .send_reaction import SendReaction
 from .send_rich_message import SendRichMessage
 from .send_rich_message_draft import SendRichMessageDraft
+from .send_scheduled_messages import SendScheduledMessages
 from .send_screenshot_notification import SendScreenshotNotification
 from .send_sticker import SendSticker
 from .send_venue import SendVenue
@@ -201,6 +203,7 @@ class Messages(
     MarkChecklistTasksAsDone,
     AddPollOption,
     DeletePollOption,
+    DeleteScheduledMessages,
     ApproveSuggestedPost,
     DeclineSuggestedPost,
     AddToGifs,
@@ -220,6 +223,7 @@ class Messages(
     SendLivePhoto,
     SendRichMessage,
     SendRichMessageDraft,
+    SendScheduledMessages,
 ):
     pass
 

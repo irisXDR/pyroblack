@@ -500,7 +500,7 @@ async def parse_text_entities(
 async def parse_deleted_messages(
     client, update, users, chats, **kwargs
 ) -> list[types.Message]:
-    messages = update.messages
+    messages = getattr(update, "messages", None) or update.ids
     channel_id = getattr(update, "channel_id", None)
     business_connection_id = getattr(update, "connection_id", None)
     raw_business_peer = getattr(update, "peer", None)
