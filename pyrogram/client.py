@@ -72,7 +72,7 @@ from .dispatcher import Dispatcher
 from .file_id import FileId, FileType, ThumbnailSource
 from .mime_types import mime_types
 from .parser import Parser
-from .session.internals import MsgId
+from .session.internals import DataCenter, MsgId
 from .streaming import (
     ReadAhead,
     RequestGate,
@@ -1185,6 +1185,15 @@ class Client(Methods):
             await self.storage.date(0)
 
             await self.storage.test_mode(self.test_mode)
+            if callable(getattr(self.storage, "server_address", None)):
+                address, port = DataCenter(
+                    await self.storage.dc_id(),
+                    await self.storage.test_mode(),
+                    self.ipv6,
+                    False,
+                )
+                await self.storage.server_address(address)
+                await self.storage.port(port)
             await self.storage.auth_key(
                 await Auth(
                     self,
