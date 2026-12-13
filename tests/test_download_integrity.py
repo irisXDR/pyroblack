@@ -213,3 +213,41 @@ async def test_download_progress_can_opt_in_to_structured_metadata(monkeypatch):
     assert reports[-1][2]["transfer_type"] == "download"
     assert reports[-1][2]["chunk_size"] == CHUNK
     client.executor.shutdown(wait=False)
+
+
+class PatternFakeMediaSession:
+    def __init__(self, file_size):
+        self.file_size = file_size
+
+    async def invoke(self, query, **kwargs):
+        size = max(0, min(query.limit, self.file_size - query.offset))
+        return raw.types.upload.File(
+            type=raw.types.storage.FileUnknown(),
+            mtime=0,
+            bytes=bytes((query.offset + i) % 251 for i in range(size)),
+        )
+
+
+@pytest.mark.asyncio
+async def test_iter_download_exact_range_closes_underlying_stream(monkeypatch):
+    small_chunk = 4096
+    file_size = small_chunk * 8 + 123
+    offset = 1000
+    limit = small_chunk + 500
+    session = PatternFakeMediaSession(file_size)
+    client = make_client(monkeypatch, session)
+
+    received = bytearray()
+    async for chunk in client.iter_download(
+        make_file_id(),
+        offset=offset,
+        limit=limit,
+        file_size=file_size,
+        chunk_size=small_chunk,
+    ):
+        received.extend(chunk)
+
+    expected = bytes((offset + i) % 251 for i in range(limit))
+    assert bytes(received) == expected
+    assert client._media_pool_demand == {}
+    client.executor.shutdown(wait=False)

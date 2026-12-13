@@ -1507,8 +1507,12 @@ class Client(Methods):
             chunk_size=chunk_size,
             aux_sources=aux_sources,
         )
-        async for chunk in transfer.stream():
-            yield chunk
+        stream = transfer.stream()
+        try:
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
 
     async def iter_download(
         self,
@@ -1577,30 +1581,38 @@ class Client(Methods):
         )
         remaining = (end - offset) if end is not None else None
 
-        async for chunk in self.get_file(
+        stream = self.get_file(
             file_id,
             file_size=file_size,
             limit=n_chunks,
             offset=base // chunk_size,
             chunk_size=chunk_size,
             aux_sources=aux_sources,
-        ):
-            view = memoryview(chunk)
-            if first_cut:
-                if len(view) <= first_cut:
-                    first_cut -= len(view)
-                    continue
-                view = view[first_cut:]
-                first_cut = 0
-            if remaining is not None and len(view) > remaining:
-                view = view[:remaining]
-            if not len(view):
-                break
-            yield view
-            if remaining is not None:
-                remaining -= len(view)
-                if remaining <= 0:
-                    return
+        )
+
+        try:
+            async for chunk in stream:
+                view = memoryview(chunk)
+                if first_cut:
+                    if len(view) <= first_cut:
+                        first_cut -= len(view)
+                        continue
+                    view = view[first_cut:]
+                    first_cut = 0
+                if remaining is not None and len(view) > remaining:
+                    view = view[:remaining]
+                if not len(view):
+                    break
+                yield view
+                if remaining is not None:
+                    remaining -= len(view)
+                    if remaining <= 0:
+                        return
+        finally:
+            # Ranged downloads often finish before the underlying whole-file
+            # stream reaches EOF. Closing the generator is what releases its
+            # media-pool leases, byte reservations and download workers.
+            await stream.aclose()
 
     def guess_mime_type(self, filename: str) -> str | None:
         return self.mimetypes.guess_type(filename)[0]
