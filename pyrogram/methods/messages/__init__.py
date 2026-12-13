@@ -64,6 +64,7 @@ from .get_discussion_replies_count import GetDiscussionRepliesCount
 from .get_main_web_app import GetMainWebApp
 from .get_media_group import GetMediaGroup
 from .get_message_read_participants import GetMessageReadParticipants
+from .get_poll_results import GetPollResults
 from .get_messages import GetMessages
 from .get_scheduled_messages import GetScheduledMessages
 from .get_user_personal_chat_messages import GetUserPersonalChatMessages
@@ -153,6 +154,7 @@ class Messages(
     GetMediaGroup,
     GetMessageReadParticipants,
     GetMessages,
+    GetPollResults,
     GetScheduledMessages,
     ReadChatHistory,
     RetractVote,

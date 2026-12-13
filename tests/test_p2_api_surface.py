@@ -1,0 +1,47 @@
+from pyrogram import Client, enums, types
+
+
+def test_sticker_admin_surface_is_exposed():
+    expected = [
+        "add_favorite_sticker",
+        "add_recent_sticker",
+        "change_sticker_set",
+        "clear_recent_stickers",
+        "create_new_sticker_set",
+        "delete_sticker_from_set",
+        "delete_sticker_set",
+        "get_favorite_stickers",
+        "get_owned_sticker_sets",
+        "get_recent_stickers",
+        "get_suggested_sticker_set_name",
+        "remove_favorite_sticker",
+        "remove_recent_sticker",
+        "reorder_installed_sticker_sets",
+        "replace_sticker_in_set",
+        "search_sticker_sets",
+        "search_stickers",
+        "set_custom_emoji_sticker_set_thumbnail",
+        "set_sticker_emoji_list",
+        "set_sticker_keywords",
+        "set_sticker_mask_position",
+        "set_sticker_position_in_set",
+        "set_sticker_set_thumbnail",
+        "set_sticker_set_title",
+        "upload_sticker_file",
+    ]
+    for name in expected:
+        assert callable(getattr(Client, name)), name
+
+
+def test_input_sticker_and_format_are_public():
+    sticker = types.InputSticker(
+        sticker="sticker.webp",
+        format=enums.StickerFormat.STATIC,
+        emoji_list=["🔥"],
+    )
+    assert sticker.format is enums.StickerFormat.STATIC
+    assert sticker.emoji_list == ["🔥"]
+
+
+def test_poll_results_surface_is_exposed():
+    assert callable(Client.get_poll_results)
