@@ -358,7 +358,7 @@ class DownloadMedia:
             if block:
                 dledmedia.append(await downloader)
             else:
-                utils.get_event_loop().create_task(downloader)
+                utils.run_in_background(downloader, utils.get_event_loop())
 
         return (
             types.List(dledmedia)

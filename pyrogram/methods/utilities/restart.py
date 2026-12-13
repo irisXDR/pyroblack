@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pyrogram
+from pyrogram import utils
 
 
 class Restart:
@@ -78,6 +79,6 @@ class Restart:
         if block:
             await do_it()
         else:
-            self.loop.create_task(do_it())
+            utils.run_in_background(do_it(), self.loop)
 
         return self

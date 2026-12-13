@@ -24,6 +24,7 @@ import asyncio
 import inspect
 import logging
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 
 import pyrogram
 from pyrogram import utils
@@ -95,6 +96,9 @@ log = logging.getLogger(__name__)
 
 
 class Dispatcher:
+    UPDATE_QUEUE_SIZE = 256
+    ENQUEUE_TIMEOUT = 5
+
     NEW_MESSAGE_UPDATES = (
         UpdateNewMessage,
         UpdateNewChannelMessage,
@@ -153,8 +157,10 @@ class Dispatcher:
         self.handler_worker_tasks = []
         self.locks_list = []
 
-        self.updates_queue = asyncio.Queue()
+        self.updates_queue = asyncio.Queue(maxsize=self.UPDATE_QUEUE_SIZE)
         self.groups = OrderedDict()
+        self.starting = False
+        self.unread_warned = False
 
         self.conversation_handler = ConversationHandler()
         self.groups[0] = [self.conversation_handler]
@@ -374,27 +380,69 @@ class Dispatcher:
             for key in key_tuple
         }
 
-    async def start(self) -> None:
-        if callable(self.client.start_handler):
-            try:
-                await self.client.start_handler(self.client)
-            except Exception as e:
-                log.exception(e)
+    async def enqueue_update(self, update, users=None, chats=None) -> bool:
+        """Enqueue one parsed-update tuple with an explicit overload policy."""
+        if users is None and chats is None and isinstance(update, tuple):
+            update, users, chats = update
 
-        if not self.client.no_updates:
-            for _i in range(self.client.workers):
-                self.locks_list.append(asyncio.Lock())
+        try:
+            self.updates_queue.put_nowait((update, users, chats))
+            return True
+        except asyncio.QueueFull:
+            pass
 
-                self.handler_worker_tasks.append(
-                    self.client.loop.create_task(
-                        self.handler_worker(self.locks_list[-1])
-                    ),
+        if not self.handler_worker_tasks and not self.starting:
+            if not self.unread_warned:
+                self.unread_warned = True
+                log.warning(
+                    "Dropping updates: no handler worker is running to read them. "
+                    "Start the client or pass no_updates=True."
                 )
+            return False
 
-            log.info("Started %s HandlerTasks", self.client.workers)
+        try:
+            await asyncio.wait_for(
+                self.updates_queue.put((update, users, chats)),
+                self.ENQUEUE_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            log.warning(
+                "Dropping %s update after %ss: handlers cannot keep up "
+                "(queue size %s)",
+                type(update).__name__,
+                self.ENQUEUE_TIMEOUT,
+                self.updates_queue.maxsize,
+            )
+            return False
+        return True
 
-            if not self.client.skip_updates:
-                await self.client.recover_gaps()
+    async def start(self) -> None:
+        self.starting = True
+        self.unread_warned = False
+
+        try:
+            if callable(self.client.start_handler):
+                try:
+                    await self.client.start_handler(self.client)
+                except Exception as e:
+                    log.exception(e)
+
+            if not self.client.no_updates:
+                for _i in range(self.client.workers):
+                    self.locks_list.append(asyncio.Lock())
+
+                    self.handler_worker_tasks.append(
+                        self.client.loop.create_task(
+                            self.handler_worker(self.locks_list[-1])
+                        ),
+                    )
+
+                log.info("Started %s HandlerTasks", self.client.workers)
+
+                if not self.client.skip_updates:
+                    await self.client.recover_gaps()
+        finally:
+            self.starting = False
 
     async def stop(self) -> None:
         if callable(self.client.stop_handler):
@@ -404,13 +452,44 @@ class Dispatcher:
                 log.exception(e)
 
         if not self.client.no_updates:
-            for i in range(self.client.workers):
-                self.updates_queue.put_nowait(None)
+            for _ in range(self.client.workers):
+                try:
+                    self.updates_queue.put_nowait(None)
+                except asyncio.QueueFull:
+                    try:
+                        await asyncio.wait_for(
+                            self.updates_queue.put(None), self.ENQUEUE_TIMEOUT
+                        )
+                    except asyncio.TimeoutError:
+                        log.warning(
+                            "Updates queue still full during stop; cancelling workers"
+                        )
+                        break
 
-            for i in self.handler_worker_tasks:
-                await i
+            for task in self.handler_worker_tasks:
+                try:
+                    await asyncio.wait_for(task, timeout=10)
+                except asyncio.TimeoutError:
+                    log.warning("Handler worker timed out during stop; cancelling")
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                except Exception:
+                    pass
+
+            # Retire stale sentinels and drop parsed peer graphs left behind by
+            # a cancelled worker so the next generation starts with a clean queue.
+            while not self.updates_queue.empty():
+                try:
+                    self.updates_queue.get_nowait()
+                    self.updates_queue.task_done()
+                except asyncio.QueueEmpty:
+                    break
 
             self.handler_worker_tasks.clear()
+            self.locks_list.clear()
             self.groups.clear()
 
             log.info("Stopped %s HandlerTasks", self.client.workers)
@@ -430,7 +509,7 @@ class Dispatcher:
                 for lock in self.locks_list:
                     lock.release()
 
-        self.client.loop.create_task(fn())
+        utils.run_in_background(fn(), self.client.loop)
 
     def remove_handler(self, handler, group: int) -> None:
         async def fn() -> None:
@@ -447,7 +526,7 @@ class Dispatcher:
                 for lock in self.locks_list:
                     lock.release()
 
-        self.client.loop.create_task(fn())
+        utils.run_in_background(fn(), self.client.loop)
 
     async def handler_worker(self, lock) -> None:
         while True:

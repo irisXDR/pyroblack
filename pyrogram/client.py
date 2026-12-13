@@ -975,7 +975,7 @@ class Client(Methods):
                                 users.update({u.id: u for u in diff.users})
                                 chats.update({c.id: c for c in diff.chats})
 
-                self.dispatcher.updates_queue.put_nowait((update, users, chats))
+                await self.dispatcher.enqueue_update((update, users, chats))
         elif isinstance(
             updates, (raw.types.UpdateShortMessage, raw.types.UpdateShortChatMessage)
         ):
@@ -999,7 +999,7 @@ class Client(Methods):
             )
 
             if diff.new_messages:
-                self.dispatcher.updates_queue.put_nowait(
+                await self.dispatcher.enqueue_update(
                     (
                         raw.types.UpdateNewMessage(
                             message=diff.new_messages[0],
@@ -1011,11 +1011,11 @@ class Client(Methods):
                     )
                 )
             elif diff.other_updates:  # The other_updates list can be empty
-                self.dispatcher.updates_queue.put_nowait(
+                await self.dispatcher.enqueue_update(
                     (diff.other_updates[0], {}, {})
                 )
         elif isinstance(updates, raw.types.UpdateShort):
-            self.dispatcher.updates_queue.put_nowait((updates.update, {}, {}))
+            await self.dispatcher.enqueue_update((updates.update, {}, {}))
         elif isinstance(updates, raw.types.UpdatesTooLong):
             log.info(updates)
 
@@ -1130,7 +1130,7 @@ class Client(Methods):
 
                 for message in diff.new_messages:
                     message_updates_counter += 1
-                    self.dispatcher.updates_queue.put_nowait(
+                    await self.dispatcher.enqueue_update(
                         (
                             raw.types.UpdateNewMessage(
                                 message=message,
@@ -1144,7 +1144,7 @@ class Client(Methods):
 
                 for update in diff.other_updates:
                     other_updates_counter += 1
-                    self.dispatcher.updates_queue.put_nowait(
+                    await self.dispatcher.enqueue_update(
                         (update, users, chats),
                     )
 
@@ -1549,7 +1549,7 @@ class Client(Methods):
                     except Exception as e:
                         log.warning("Download progress callback error: %s", e)
 
-                asyncio.ensure_future(report())
+                utils.run_in_background(report(), self.loop)
 
             # In-flight accounting: every GetFile response materializes a
             # full chunk in RAM, so reservations (chunk_size each) are taken
@@ -2205,10 +2205,7 @@ class Client(Methods):
                 else:
                     # Dropping it here puts it out of the reaper's reach; its
                     # socket and tasks must still be torn down.
-                    stop_task = self.loop.create_task(session.stop())
-                    stop_task.add_done_callback(
-                        lambda t: t.cancelled() or t.exception()
-                    )
+                    utils.run_in_background(session.stop(), self.loop)
 
             needed = n - len(pool)
 

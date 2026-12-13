@@ -33,7 +33,7 @@ from hashlib import sha1
 from io import BytesIO
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
 from pyrogram.crypto import mtproto
 from pyrogram.errors import (
     AuthKeyDuplicated,
@@ -117,6 +117,7 @@ class Session:
     # unbounded number of pending requests.
     MAX_INFLIGHT_PACKETS = int(os.environ.get("PYROBLACK_MAX_INFLIGHT_PACKETS", 16))
     MAX_INFLIGHT_MEDIA = int(os.environ.get("PYROBLACK_MAX_INFLIGHT_MEDIA", 6))
+    MAX_PENDING_UPDATES = int(os.environ.get("PYROBLACK_MAX_PENDING_UPDATES", 256))
     # Below this size crypto runs inline on the loop: a thread hand-off costs a
     # flat ~100us while decrypting a small packet costs microseconds. Only used
     # when the native MTProto pack/unpack is available — the pure-Python IGE is
@@ -181,6 +182,9 @@ class Session:
         self._handler_lock = asyncio.Lock()
         self._packet_tasks = set()
         self._packet_semaphore = asyncio.Semaphore(Session.MAX_INFLIGHT_PACKETS)
+        self._update_semaphore = asyncio.Semaphore(32)
+        self._pending_updates = 0
+        self._dropped_updates = 0
         self._invoke_semaphore = (
             asyncio.Semaphore(Session.MAX_INFLIGHT_MEDIA) if is_media else None
         )
@@ -606,7 +610,7 @@ class Session:
             elif isinstance(msg.body, raw.types.Pong):
                 msg_id = msg.body.msg_id
             elif self.client is not None:
-                self.client.loop.create_task(self.client.handle_updates(msg.body))
+                self._schedule_update(msg.body)
 
             if msg_id in self.results:
                 self.results[msg_id].value = getattr(msg.body, "result", msg.body)
@@ -666,6 +670,40 @@ class Session:
 
         await self.send(raw.types.MsgsAck(msg_ids=ack_ids), False)
 
+
+    def _schedule_update(self, body) -> None:
+        if self._pending_updates >= Session.MAX_PENDING_UPDATES:
+            self._dropped_updates += 1
+
+            if self._dropped_updates == 1:
+                log.warning(
+                    "Dropping %s: %s update batches are already waiting for handlers",
+                    type(body).__name__,
+                    self._pending_updates,
+                )
+            return
+
+        task = utils.run_in_background(self._run_update(body), self.client.loop)
+        self._pending_updates += 1
+        task.add_done_callback(self._update_done)
+
+    def _update_done(self, _task: asyncio.Task) -> None:
+        self._pending_updates -= 1
+
+        if (
+            self._dropped_updates
+            and self._pending_updates <= Session.MAX_PENDING_UPDATES // 2
+        ):
+            log.warning(
+                "Dropped %s update batches while handlers were busy",
+                self._dropped_updates,
+            )
+            self._dropped_updates = 0
+
+    async def _run_update(self, body) -> None:
+        async with self._update_semaphore:
+            await self.client.handle_updates(body)
+
     async def recv_worker(self):
         """Alias of :meth:`network_worker` (pyroblack <= 2.7.2 name)."""
         return await self.network_worker()
@@ -691,7 +729,7 @@ class Session:
                 )
 
                 if self.is_started.is_set():
-                    self.client.loop.create_task(self.restart())
+                    utils.run_in_background(self.restart(), self.client.loop)
 
                 break
 
@@ -714,7 +752,7 @@ class Session:
                     break
 
                 if self.is_started.is_set():
-                    self.client.loop.create_task(self.restart())
+                    utils.run_in_background(self.restart(), self.client.loop)
 
                 break
 
