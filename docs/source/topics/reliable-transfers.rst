@@ -198,6 +198,48 @@ This keeps the client responsive to Telegram backpressure instead of turning
 large transfers into flood/retry feedback loops.
 
 
+Real Telegram transfer benchmark
+--------------------------------
+
+``scripts/live_transfer_benchmark.py`` measures end-to-end Telegram uploads
+and downloads rather than local cryptographic primitive throughput. It creates
+random binary payloads, uploads them to Saved Messages, downloads them back,
+compares byte count and SHA-256 exactly, deletes the Telegram test message, and
+removes local payload files. Credentials are read only from environment
+variables.
+
+A premium user-account run on 2026-12-13 used Python 3.10.12 on a two-core
+Linux x86_64 VM, TgCrypto, TCPAbridged, no proxy, DC 2, 512 KiB upload parts,
+1 MiB download chunks, an eight-worker download pool, 64 read-ahead chunks, and
+no explicit byte budget. This is one environment-specific measurement, not a
+speed guarantee or a comparative claim.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Size
+     - Upload
+     - Download
+     - Integrity
+     - Download FloodWaits
+   * - 1.5 GiB
+     - 28.262 MiB/s in 54.348 s
+     - 8.836 MiB/s in 173.838 s
+     - exact SHA-256 match
+     - 14 waits / 22 reported seconds
+   * - 3.0 GiB
+     - 32.807 MiB/s in 93.637 s
+     - 9.441 MiB/s in 325.380 s
+     - exact SHA-256 match
+     - 21 waits / 36 reported seconds
+
+No upload FloodWait, file-reference refresh, or worker failure occurred in this
+run. The peak process RSS observations were 192,880 KiB after the first size
+and 227,696 KiB around the second size; ``ru_maxrss`` is a process lifetime
+peak and includes benchmark harness work, so it is not a precise per-transfer
+allocation measurement. Full machine-readable output is checked in at
+``benchmarks/real-transfer-2026-12-13.json`` with a Markdown summary beside it.
+
 Crypto backend selection
 ------------------------
 

@@ -1,0 +1,211 @@
+{
+  "benchmark": "real-telegram-transfer",
+  "environment": {
+    "commit": "3dfb594077995dd775473129a0c61c65ef72b9bd",
+    "python": "3.10.12",
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
+    "cpu_count": 2,
+    "crypto_backend": "tgcrypto",
+    "native_mtproto": true,
+    "transport": "TCPAbridged",
+    "proxy": false,
+    "upload_part_size_bytes": 524288,
+    "download_chunk_size_bytes": 1048576,
+    "download_pool_size": 8,
+    "media_pool_cap": 16,
+    "max_read_ahead_chunks": 64,
+    "max_concurrent_transmissions": 16,
+    "download_budget_bytes": 0,
+    "payload_random_seed": null,
+    "payload_note": "repeating 64 MiB os.urandom block; Telegram transfer bytes are incompressible random data",
+    "pid": 25797,
+    "note": "environment metadata reconstructed after benchmark completion; transfer process pid preserved"
+  },
+  "sizes_bytes": [
+    1610612736,
+    3221225472
+  ],
+  "results": [
+    {
+      "label": "1.5GiB",
+      "bytes": 1610612736,
+      "source_sha256": "8b9107e1c092a0879093b00b06cf140834ab8371c1f6a65370dbb98a5ed228d5",
+      "started_unix": 1797180105.4512508,
+      "upload": {
+        "seconds": 54.348,
+        "mib_per_second": 28.262,
+        "progress_reports": 2495,
+        "last_metadata": {
+          "transfer_type": "upload",
+          "bytes_transferred": 1610612736,
+          "total_size": 1610612736,
+          "part_size": 524288,
+          "parts_acknowledged": 3072,
+          "total_parts": 3072,
+          "queue_size": 0,
+          "workers": 28,
+          "telemetry": {
+            "queued_parts": 3072,
+            "acked_parts": 3072,
+            "flood_waits": 0,
+            "queue_full_events": 0
+          }
+        }
+      },
+      "download": {
+        "seconds": 173.838,
+        "mib_per_second": 8.836,
+        "progress_reports": 474,
+        "last_metadata": {
+          "transfer_type": "download",
+          "bytes_transferred": 1609564160,
+          "total_size": 1610612736,
+          "chunk_size": 1048576,
+          "dc_id": 2,
+          "telemetry": {
+            "fetched_chunks": 1536,
+            "yielded_chunks": 1536,
+            "flood_waits": 14,
+            "file_reference_refreshes": 0,
+            "worker_failures": 0
+          }
+        },
+        "sha256": "8b9107e1c092a0879093b00b06cf140834ab8371c1f6a65370dbb98a5ed228d5",
+        "exact_match": true
+      },
+      "ok": true,
+      "telegram_message_deleted": true,
+      "memory": {
+        "maxrss_before_kib": 138144,
+        "maxrss_after_kib": 192880
+      },
+      "download_stats_delta": {
+        "fetched_chunks": 1536,
+        "yielded_chunks": 1536,
+        "flood_waits": 14,
+        "file_reference_refreshes": 0,
+        "worker_failures": 0,
+        "flood_wait_seconds": 22
+      },
+      "download_stats_after": {
+        "fetched_chunks": 1536,
+        "yielded_chunks": 1536,
+        "flood_waits": 14,
+        "file_reference_refreshes": 0,
+        "worker_failures": 0,
+        "transmission_permits_in_use": 0,
+        "byte_budget_used": 0,
+        "byte_budget_total": 0,
+        "readahead_slots_in_use": 0,
+        "dc_gates": {
+          "2": {
+            "slots": 6,
+            "max_slots": 8,
+            "in_flight": 0
+          }
+        }
+      },
+      "finished_unix": 1797180338.4840107,
+      "upload_stats_delta": {
+        "queued_parts": 3072,
+        "acked_parts": 3072,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0
+      }
+    },
+    {
+      "label": "3.0GiB",
+      "bytes": 3221225472,
+      "source_sha256": "77cfda7d2016d5f2ba9f529c7182c42a47daf850d6110704df4a839d787deef3",
+      "started_unix": 1797180349.9038606,
+      "upload": {
+        "seconds": 93.637,
+        "mib_per_second": 32.807,
+        "progress_reports": 5192,
+        "last_metadata": {
+          "transfer_type": "upload",
+          "bytes_transferred": 3221225472,
+          "total_size": 3221225472,
+          "part_size": 524288,
+          "parts_acknowledged": 6144,
+          "total_parts": 6144,
+          "queue_size": 0,
+          "workers": 28,
+          "telemetry": {
+            "queued_parts": 9216,
+            "acked_parts": 9216,
+            "flood_waits": 0,
+            "queue_full_events": 0
+          }
+        }
+      },
+      "download": {
+        "seconds": 325.38,
+        "mib_per_second": 9.441,
+        "progress_reports": 944,
+        "last_metadata": {
+          "transfer_type": "download",
+          "bytes_transferred": 3221225472,
+          "total_size": 3221225472,
+          "chunk_size": 1048576,
+          "dc_id": 2,
+          "telemetry": {
+            "fetched_chunks": 4608,
+            "yielded_chunks": 4608,
+            "flood_waits": 35,
+            "file_reference_refreshes": 0,
+            "worker_failures": 0
+          }
+        },
+        "sha256": "77cfda7d2016d5f2ba9f529c7182c42a47daf850d6110704df4a839d787deef3",
+        "exact_match": true
+      },
+      "ok": true,
+      "telegram_message_deleted": true,
+      "memory": {
+        "maxrss_before_kib": 227696,
+        "maxrss_after_kib": 227696
+      },
+      "download_stats_delta": {
+        "fetched_chunks": 3072,
+        "yielded_chunks": 3072,
+        "flood_waits": 21,
+        "file_reference_refreshes": 0,
+        "worker_failures": 0,
+        "flood_wait_seconds": 36
+      },
+      "download_stats_after": {
+        "fetched_chunks": 4608,
+        "yielded_chunks": 4608,
+        "flood_waits": 35,
+        "file_reference_refreshes": 0,
+        "worker_failures": 0,
+        "transmission_permits_in_use": 0,
+        "byte_budget_used": 0,
+        "byte_budget_total": 0,
+        "readahead_slots_in_use": 0,
+        "dc_gates": {
+          "2": {
+            "slots": 5,
+            "max_slots": 8,
+            "in_flight": 0
+          }
+        }
+      },
+      "finished_unix": 1797180778.9193895,
+      "upload_stats_delta": {
+        "queued_parts": 6144,
+        "acked_parts": 6144,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0
+      }
+    }
+  ],
+  "account": {
+    "is_premium": true,
+    "is_bot": false
+  },
+  "ok": true
+}
