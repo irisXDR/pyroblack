@@ -43,6 +43,8 @@ from .chat_photo import ChatPhoto
 from .chat_preview import ChatPreview
 from .chat_privileges import ChatPrivileges
 from .chat_reactions import ChatReactions
+from .share_theme_backdrop import ShareThemeBackdrop
+from .share_theme import ShareTheme
 from .chat_shared import ChatShared
 from .dialog import Dialog
 from .emoji_status import EmojiStatus
@@ -115,6 +117,8 @@ __all__ = [
     "ChatReactions",
     "ChatSettings",
     "ChatShared",
+    "ShareTheme",
+    "ShareThemeBackdrop",
     "Dialog",
     "EmojiStatus",
     "Folder",

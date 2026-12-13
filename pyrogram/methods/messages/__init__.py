@@ -127,8 +127,22 @@ from .translate_text import TranslateText
 from .view_messages import ViewMessages
 from .vote_poll import VotePoll
 
+from .get_rich_message import GetRichMessage
+from .send_message_draft import SendMessageDraft
+from .summarize_text import SummarizeText
+from .edit_message_widget_data import EditMessageWidgetData
+from .edit_shared_widget_data import EditSharedWidgetData
+from .send_shared_widget import SendSharedWidget
+from .send_widget import SendWidget
 
 class Messages(
+    GetRichMessage,
+    SendMessageDraft,
+    SummarizeText,
+    EditMessageWidgetData,
+    EditSharedWidgetData,
+    SendSharedWidget,
+    SendWidget,
     AddChecklistTasks,
     CopyMediaGroup,
     CopyMessage,

@@ -37,6 +37,10 @@ api:
 	cd compiler/api && ../../$(PYTHON) compiler.py
 	cd compiler/errors && ../../$(PYTHON) compiler.py
 
+api-preview:
+	cd compiler/api && PYROBLACK_EXPERIMENTAL_SCHEMA=1 ../../$(PYTHON) compiler.py
+	cd compiler/errors && ../../$(PYTHON) compiler.py
+
 docs-live:
 	make clean-docs
 	make api

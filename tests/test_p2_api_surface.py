@@ -76,3 +76,37 @@ def test_forum_management_surface():
         "toggle_forum",
     ):
         assert hasattr(pyrogram.Client, name), name
+
+
+
+def test_advanced_widget_share_theme_and_no_paid_surface():
+    import pyrogram
+
+    for name in (
+        "get_rich_message",
+        "send_message_draft",
+        "summarize_text",
+        "edit_message_widget_data",
+        "edit_shared_widget_data",
+        "send_shared_widget",
+        "send_widget",
+        "answer_widget_query",
+        "get_share_theme_backdrops",
+        "set_share_theme",
+        "export_no_paid_messages_token",
+        "import_no_paid_messages_token",
+        "toggle_no_paid_messages_exception",
+    ):
+        assert hasattr(pyrogram.Client, name), name
+
+    assert hasattr(pyrogram.types, "ShareTheme")
+    assert hasattr(pyrogram.types, "ShareThemeBackdrop")
+
+
+def test_experimental_preview_schema_source_contains_preview_constructors():
+    from pathlib import Path
+
+    schema = Path("compiler/api/source/main_api_preview.tl").read_text()
+    assert "feedSettings#" in schema
+    assert "wallet.getStakingInfo#" in schema
+    assert "keyboardButtonCallback#" in schema
