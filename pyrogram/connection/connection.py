@@ -60,6 +60,7 @@ class Connection:
         mode: int = 3,
         crypto_executor=None,
         loop: asyncio.AbstractEventLoop | None = None,
+        protocol_factory=None,
         server_address: str | None = None,
         port: int | None = None,
         **kwargs,
@@ -76,7 +77,7 @@ class Connection:
             self.address = (server_address, port)
         else:
             self.address = DataCenter(dc_id, test_mode, ipv6, media)
-        self.mode = self.MODES.get(mode, TCPAbridged)
+        self.mode = protocol_factory or self.MODES.get(mode, TCPAbridged)
         self.crypto_executor = crypto_executor
         self.loop = loop
 

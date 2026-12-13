@@ -274,6 +274,7 @@ class Session:
                     "mode": getattr(self.client, "connection_mode", 1),
                     "crypto_executor": pyrogram.crypto_executor,
                     "loop": self.client.loop,
+                    "protocol_factory": getattr(self.client, "protocol_factory", None),
                 }
                 if (
                     self.server_address is not None

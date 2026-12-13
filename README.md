@@ -41,7 +41,7 @@ asynchronous [MTProto API](https://eyMarv.github.io/pyroblack-docs/topics/mtprot
 framework. It enables you to easily interact with the main Telegram API through a user account (custom client) or a bot
 identity (bot API alternative) using Python.
 
-> **v2.8.0+**: Rebuilt on latest PyroTGFork base (Layer 227) for massive speed improvements — 3x faster than previous versions.
+> **v2.8.0+**: Rebuilt on a modern PyroTGFork base with a persistent media-session architecture, bounded transfer memory, and correctness-focused protocol hardening.
 
 ### Key Features
 

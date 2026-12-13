@@ -251,8 +251,10 @@ def test_channels_forum_raw_objects_hash_lookup() -> None:
     """raw.objects[<legacy_hash>] must resolve to the channels.* alias."""
     from pyrogram import raw
 
-    assert raw.objects[0xF40C0224] == "pyrogram.raw.functions.channels.CreateForumTopic"
-    assert raw.objects[0xF4DFA185] == "pyrogram.raw.functions.channels.EditForumTopic"
+    assert raw.objects[0xF40C0224].__name__ == "CreateForumTopic"
+    assert raw.objects[0xF40C0224].QUALNAME == "functions.channels.CreateForumTopic"
+    assert raw.objects[0xF4DFA185].__name__ == "EditForumTopic"
+    assert raw.objects[0xF4DFA185].QUALNAME == "functions.channels.EditForumTopic"
 
 
 def test_invalidate_sign_in_codes_works() -> None:
