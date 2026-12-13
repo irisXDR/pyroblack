@@ -64,6 +64,11 @@ class Proxy(TypedDict):
 class TCP:
     TIMEOUT = 10
     CONNECT_TIMEOUT = 600
+    # Maximum plaintext bytes carried by one MTProto transport frame. The
+    # abridged long form can encode at most 0xFFFFFF 4-byte words; use the
+    # same ceiling for every transport so malformed intermediate/full frames
+    # cannot make recv() allocate unbounded memory.
+    MAX_FRAME_SIZE = 0xFFFFFF * 4
 
     def __init__(
         self,
@@ -181,17 +186,26 @@ class TCP:
                 self.crypto_executor.shutdown(wait=False)
                 self.crypto_executor = None
 
+    async def _send_unlocked(self, data: bytes) -> None:
+        """Write one frame; callers must already hold ``self.lock``.
+
+        Obfuscated stream transports serialize CTR encryption and the socket
+        write under the same lock. Keeping the raw write separate prevents a
+        subclass from deadlocking on the non-reentrant asyncio lock.
+        """
+        if not self.is_connected or self.writer is None:
+            raise OSError("Connection closed")
+
+        try:
+            self.writer.write(data)
+            await self.writer.drain()
+        except Exception as e:
+            log.info("Send exception: %s %s", type(e).__name__, e)
+            raise OSError(e)
+
     async def send(self, data: bytes) -> None:
         async with self.lock:
-            if not self.is_connected or self.writer is None:
-                raise OSError("Connection closed")
-
-            try:
-                self.writer.write(data)
-                await self.writer.drain()
-            except Exception as e:
-                log.info("Send exception: %s %s", type(e).__name__, e)
-                raise OSError(e)
+            await self._send_unlocked(data)
 
     async def recv(self, length: int = 0):
         if length <= 0:
