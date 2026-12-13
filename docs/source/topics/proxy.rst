@@ -2,7 +2,8 @@ Proxy Settings
 ==============
 
 pyroblack supports proxies with and without authentication. This feature allows pyroblack to exchange data with Telegram
-through an intermediate SOCKS 4/5 or HTTP (CONNECT) proxy server.
+through an intermediate SOCKS 4/5 or HTTP (CONNECT) proxy server. Classic MTProxy obfuscated2 transport is also
+supported for 16-byte hex/base64 secrets.
 
 .. contents:: Contents
     :backlinks: none
@@ -32,3 +33,27 @@ you can omit ``username`` and ``password``.
    app = Client("my_account", proxy=proxy)
 
    app.run()
+
+
+MTProxy
+-------
+
+Classic MTProxy uses the proxy endpoint as the TCP destination and carries MTProto inside an obfuscated2 stream.
+Configure it with a ``mtproxy`` scheme and the proxy secret. Secrets are decoded as hex or base64/base64url and are not
+written to connection logs.
+
+.. code-block:: python
+
+    proxy = {
+        "scheme": "mtproxy",
+        "hostname": "11.22.33.44",
+        "port": 443,
+        "secret": "0123456789abcdef0123456789abcdef",
+    }
+
+    app = Client("my_account", proxy=proxy)
+    app.run()
+
+``dd``/``ee`` prefixed random-padding and fake-TLS MTProxy secrets are currently rejected explicitly rather than being
+silently interpreted as classic secrets. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for
+production configurations.

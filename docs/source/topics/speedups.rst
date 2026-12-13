@@ -29,6 +29,21 @@ Usage
 
 pyroblack will automatically make use of TgCrypto when detected, all you need to do is to install it.
 
+Reproducible benchmark
+^^^^^^^^^^^^^^^^^^^^^^
+
+The repository includes a synthetic benchmark for the exact AES and MTProto packing primitives used by the transport
+layer. It measures CPU cost locally; it is not a claim about end-to-end Telegram throughput, which also depends on
+network distance, flood control, DC load, storage, and account type.
+
+.. code-block:: bash
+
+    python benchmarks/crypto_benchmark.py
+    python benchmarks/crypto_benchmark.py --json --include-python
+
+The JSON output includes Python/platform details, payload size, iterations, mean/median latency and MiB/s so results
+can be compared across machines and releases without relying on unsupported marketing multipliers.
+
 uvloop
 ------
 

@@ -48,7 +48,7 @@ identity (bot API alternative) using Python.
 - **Ready**: Install pyroblack with pip and start building your applications right away.
 - **Easy**: Makes the Telegram API simple and intuitive, while still allowing advanced usages.
 - **Elegant**: Low-level details are abstracted and re-presented in a more convenient way.
-- **Fast**: Boosted by PyroTGFork's optimized core and [TgCrypto](https://github.com/pyrogram/tgcrypto), a high-performance C cryptography library.
+- **Fast**: Uses persistent media sessions, bounded parallel transfers, and optional native cryptography; measure locally with `python benchmarks/crypto_benchmark.py` instead of relying on fixed speed claims.
 - **Type-hinted**: Types and methods are all type-hinted, enabling excellent editor support.
 - **Async**: Fully asynchronous (also usable synchronously if wanted, for convenience).
 - **Powerful**: Full access to Telegram's API to execute any official client action and more.
