@@ -11,6 +11,9 @@ from pyrogram.session import Auth
 from pyrogram.session.internals import MsgId
 
 
+_INITIAL_BACKEND = aes.BACKEND
+
+
 def dh_answer_for(key: bytes, nonce: bytes) -> raw.types.DhGenOk:
     digest = sha1(nonce + b"\x01" + sha1(key).digest()[:8]).digest()[4:20]
     return raw.types.DhGenOk(
@@ -54,8 +57,13 @@ def test_msg_id_syncs_to_auth_server_time():
         MsgId.sync_time(time.time())
 
 
+
+def native_tgcrypto_bindings():
+    pytest.importorskip("tgcrypto")
+    return aes._bind_tgcrypto()
+
 def test_native_and_python_aes_ige_are_equivalent():
-    native_encrypt, native_decrypt, *_ = aes._bind_tgcrypto()
+    native_encrypt, native_decrypt, *_ = native_tgcrypto_bindings()
     py_encrypt, py_decrypt, *_ = aes._bind_pyaes()
     key = os.urandom(32)
     iv = os.urandom(32)
@@ -70,7 +78,7 @@ def test_native_and_python_aes_ige_are_equivalent():
 
 
 def test_native_and_python_aes_ctr_are_equivalent():
-    _, _, native_ctr_encrypt, native_ctr_decrypt, _ = aes._bind_tgcrypto()
+    _, _, native_ctr_encrypt, native_ctr_decrypt, _ = native_tgcrypto_bindings()
     _, _, py_ctr_encrypt, py_ctr_decrypt, _ = aes._bind_pyaes()
     key = os.urandom(32)
     data = os.urandom(1027)
@@ -95,4 +103,9 @@ def test_native_and_python_aes_ctr_are_equivalent():
 
 
 def teardown_module():
-    aes._bind_tgcrypto()
+    if _INITIAL_BACKEND == "warpcrypto":
+        aes._bind_warpcrypto()
+    elif _INITIAL_BACKEND == "tgcrypto":
+        aes._bind_tgcrypto()
+    else:
+        aes._bind_pyaes()
