@@ -522,6 +522,10 @@ class Client(Methods):
         self.media_pool_reaper_task = None
         self.media_pool_reaper_event = asyncio.Event()
 
+        self._state_marks = {}
+        self._recovering = set()
+        self._last_update_monotonic = time.monotonic()
+
         self.loop = utils.get_event_loop()
 
     def __enter__(self):
@@ -893,8 +897,39 @@ class Client(Methods):
 
         return is_min
 
+    async def _save_update_state(self, state) -> None:
+        """Persist update state without moving pts/qts backwards."""
+        if isinstance(state, int):
+            self._state_marks.pop(state, None)
+            await self.storage.update_state(state)
+            return
+
+        state_id, pts, qts = state[:3]
+        known_pts, known_qts = self._state_marks.get(state_id, (None, None))
+
+        if pts is not None and known_pts is not None and pts < known_pts:
+            pts = None
+
+        if qts is not None and known_qts is not None and qts < known_qts:
+            qts = None
+
+        if (
+            pts is None
+            and qts is None
+            and (state[1] is not None or state[2] is not None)
+        ):
+            return
+
+        self._state_marks[state_id] = (
+            known_pts if pts is None else pts,
+            known_qts if qts is None else qts,
+        )
+
+        await self.storage.update_state((state_id, pts, qts) + tuple(state[3:]))
+
     async def handle_updates(self, updates) -> None:
         self.last_update_time = datetime.now()
+        self._last_update_monotonic = time.monotonic()
 
         if isinstance(updates, (raw.types.Updates, raw.types.UpdatesCombined)):
             is_min = any(
@@ -906,6 +941,13 @@ class Client(Methods):
 
             users = {u.id: u for u in updates.users}
             chats = {c.id: c for c in updates.chats}
+
+            # Batch state writes, but commit them only after the corresponding
+            # update was accepted by the dispatcher. A crash before commit can
+            # replay; a crash after committing an unaccepted update cannot.
+            pending_states = {}
+            dropped_state_keys = set()
+            too_long = {}
 
             for update in updates.updates:
                 channel_id = getattr(
@@ -924,20 +966,11 @@ class Client(Methods):
 
                 pts = getattr(update, "pts", None)
                 pts_count = getattr(update, "pts_count", None)
-
-                if pts and not self.skip_updates:
-                    await self.storage.update_state(
-                        (
-                            utils.get_channel_id(channel_id) if channel_id else 0,
-                            pts,
-                            None,
-                            updates.date,
-                            updates.seq,
-                        ),
-                    )
+                qts = getattr(update, "qts", None)
+                state_key = utils.get_channel_id(channel_id) if channel_id else 0
 
                 if isinstance(update, raw.types.UpdateChannelTooLong):
-                    log.info(update)
+                    too_long[state_key] = pts
 
                 if isinstance(update, raw.types.UpdateNewChannelMessage) and is_min:
                     message = update.message
@@ -966,6 +999,7 @@ class Client(Methods):
                             ChannelPrivate,
                             PersistentTimestampOutdated,
                             PersistentTimestampInvalid,
+                            TimeoutError,
                         ):
                             pass
                         else:
@@ -975,12 +1009,73 @@ class Client(Methods):
                                 users.update({u.id: u for u in diff.users})
                                 chats.update({c.id: c for c in diff.chats})
 
-                await self.dispatcher.enqueue_update((update, users, chats))
+                accepted = await self.dispatcher.enqueue_update(update, users, chats)
+
+                if not accepted:
+                    if pts:
+                        dropped_state_keys.add(state_key)
+                    if qts:
+                        dropped_state_keys.add(0)
+                    continue
+
+                if not isinstance(update, raw.types.UpdateChannelTooLong) and pts:
+                    known = pending_states.get(
+                        state_key,
+                        (state_key, None, None, updates.date, updates.seq),
+                    )
+
+                    if known[1] is None or pts > known[1]:
+                        pending_states[state_key] = (state_key, pts) + known[2:]
+
+                if qts:
+                    known = pending_states.get(
+                        0,
+                        (0, None, None, updates.date, updates.seq),
+                    )
+
+                    if known[2] is None or qts > known[2]:
+                        pending_states[0] = known[:2] + (qts,) + known[3:]
+
+            for state in pending_states.values():
+                if state[0] not in dropped_state_keys:
+                    await self._save_update_state(state)
+
+            for key, pts in too_long.items():
+                self._recover_too_long(key, pts)
         elif isinstance(
             updates, (raw.types.UpdateShortMessage, raw.types.UpdateShortChatMessage)
         ):
-            if not self.skip_updates:
-                await self.storage.update_state(
+            stored_qts = self._state_marks.get(0, (None, None))[1]
+            diff = await self.invoke(
+                raw.functions.updates.GetDifference(
+                    pts=updates.pts - updates.pts_count,
+                    date=updates.date,
+                    qts=stored_qts or 0,
+                ),
+            )
+
+            accepted = True
+
+            new_messages = getattr(diff, "new_messages", [])
+            other_updates = getattr(diff, "other_updates", [])
+
+            if new_messages:
+                accepted = await self.dispatcher.enqueue_update(
+                    raw.types.UpdateNewMessage(
+                        message=new_messages[0],
+                        pts=updates.pts,
+                        pts_count=updates.pts_count,
+                    ),
+                    {u.id: u for u in getattr(diff, "users", [])},
+                    {c.id: c for c in getattr(diff, "chats", [])},
+                )
+            elif other_updates:  # The other_updates list can be empty
+                accepted = await self.dispatcher.enqueue_update(
+                    other_updates[0], {}, {}
+                )
+
+            if accepted:
+                await self._save_update_state(
                     (
                         0,
                         updates.pts,
@@ -989,190 +1084,50 @@ class Client(Methods):
                         None,
                     ),
                 )
-
-            diff = await self.invoke(
-                raw.functions.updates.GetDifference(
-                    pts=updates.pts - updates.pts_count,
-                    date=updates.date,
-                    qts=-1,
-                ),
-            )
-
-            if diff.new_messages:
-                await self.dispatcher.enqueue_update(
-                    (
-                        raw.types.UpdateNewMessage(
-                            message=diff.new_messages[0],
-                            pts=updates.pts,
-                            pts_count=updates.pts_count,
-                        ),
-                        {u.id: u for u in diff.users},
-                        {c.id: c for c in diff.chats},
-                    )
-                )
-            elif diff.other_updates:  # The other_updates list can be empty
-                await self.dispatcher.enqueue_update(
-                    (diff.other_updates[0], {}, {})
-                )
         elif isinstance(updates, raw.types.UpdateShort):
-            await self.dispatcher.enqueue_update((updates.update, {}, {}))
+            accepted = await self.dispatcher.enqueue_update(updates.update, {}, {})
+
+            qts = getattr(updates.update, "qts", None)
+
+            if qts and accepted:
+                await self._save_update_state((0, None, qts, updates.date, None))
         elif isinstance(updates, raw.types.UpdatesTooLong):
-            log.info(updates)
+            self._recover_too_long(0, None)
 
-    async def recover_gaps(self) -> tuple[int, int]:
-        if self.skip_updates:
-            log.info("Recover gaps disabled in client params. Skipping recovery")
-            return (0, 0)
+    def _recover_too_long(self, key, pts) -> None:
+        if key in self._recovering:
+            return
 
-        states = await self.storage.update_state()
+        known_pts = self._state_marks.get(key, (None, None))[0]
 
-        if not states:
-            log.info("No states found, skipping recovery")
-            return (0, 0)
+        if pts is not None and known_pts is not None and known_pts >= pts:
+            return
 
-        message_updates_counter = 0
-        other_updates_counter = 0
+        self._recovering.add(key)
+        utils.run_in_background(self._recover_too_long_state(key, pts), self.loop)
 
-        log.info("Started gaps recovering...")
-
-        for local_state in states:
-            id, local_pts, _local_qts, local_date, local_seq = local_state
-
-            prev_pts = 0
-
-            while True:
-                try:
-                    diff = await self.invoke(
-                        raw.functions.updates.GetChannelDifference(
-                            channel=await self.resolve_peer(id),
-                            filter=raw.types.ChannelMessagesFilterEmpty(),
-                            pts=local_pts,
-                            limit=10000,
-                            force=False,
-                        )
-                        if id < 0 or id > MIN_MONOFORUM_CHANNEL_ID
-                        else raw.functions.updates.GetDifference(
-                            pts=local_pts,
-                            date=local_date,
-                            qts=0,
-                        ),
-                    )
-                except (
-                    ChannelPrivate,
-                    ChannelInvalid,
-                    PersistentTimestampOutdated,
-                    PersistentTimestampInvalid,
-                ):
-                    break
-
-                if isinstance(diff, raw.types.updates.DifferenceEmpty):
-                    await self.storage.update_state(
-                        (
-                            id,
-                            local_pts,
-                            None,
-                            diff.date,
-                            diff.seq,
-                        ),
-                    )
-                    break
-                if isinstance(diff, raw.types.updates.DifferenceTooLong):
-                    await self.storage.update_state(
-                        (
-                            id,
-                            diff.pts,
-                            None,
-                            local_date,
-                            local_seq,
-                        ),
-                    )
-                    continue
-                if isinstance(diff, raw.types.updates.Difference):
-                    local_pts = diff.state.pts
-                    local_date = diff.state.date
-                    local_seq = diff.state.seq
-                elif isinstance(diff, raw.types.updates.DifferenceSlice):
-                    local_pts = diff.intermediate_state.pts
-                    local_date = diff.intermediate_state.date
-                    local_seq = diff.intermediate_state.seq
-
-                    if prev_pts == local_pts:
-                        break
-
-                    prev_pts = local_pts
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
-                    await self.storage.update_state(
-                        (
-                            id,
-                            diff.pts,
-                            None,
-                            local_date,
-                            local_seq,
-                        ),
-                    )
-                    break
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceTooLong):
-                    await self.storage.update_state(
-                        (
-                            id,
-                            diff.dialog.pts,
-                            None,
-                            local_date,
-                            local_seq,
-                        ),
-                    )
-                    continue
-                elif isinstance(diff, raw.types.updates.ChannelDifference):
-                    local_pts = diff.pts
-
-                users = {i.id: i for i in diff.users}
-                chats = {i.id: i for i in diff.chats}
-
-                for message in diff.new_messages:
-                    message_updates_counter += 1
-                    await self.dispatcher.enqueue_update(
-                        (
-                            raw.types.UpdateNewMessage(
-                                message=message,
-                                pts=local_pts,
-                                pts_count=-1,
-                            ),
-                            users,
-                            chats,
-                        ),
-                    )
-
-                for update in diff.other_updates:
-                    other_updates_counter += 1
-                    await self.dispatcher.enqueue_update(
-                        (update, users, chats),
-                    )
-
-                if isinstance(
-                    diff,
-                    (raw.types.updates.Difference, raw.types.updates.ChannelDifference),
-                ):
-                    break
-
-            await self.storage.update_state(
-                (
-                    id,
-                    local_pts,
-                    None,
-                    local_date,
-                    local_seq,
-                ),
-            )
-
-        log.info(
-            "Recovered %s messages and %s updates",
-            message_updates_counter,
-            other_updates_counter,
-        )
-        return (message_updates_counter, other_updates_counter)
+    async def _recover_too_long_state(self, key, pts) -> None:
+        try:
+            if key in self._state_marks:
+                await self.recover_gaps(key)
+            elif key == 0:
+                state = await self.invoke(raw.functions.updates.GetState())
+                await self._save_update_state(
+                    (0, state.pts, state.qts, state.date, state.seq)
+                )
+            elif pts is not None:
+                await self._save_update_state((key, pts, None, None, None))
+        except Exception:
+            log.exception("Recovery after too-long update failed for %s", key)
+        finally:
+            self._recovering.discard(key)
 
     async def load_session(self) -> None:
         await self.storage.open()
+        self._state_marks = {
+            state[0]: (state[1], state[2])
+            for state in (await self.storage.update_state() or [])
+        }
 
         session_empty = any(
             [

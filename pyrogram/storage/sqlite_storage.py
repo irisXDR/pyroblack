@@ -551,8 +551,19 @@ CREATE TABLE IF NOT EXISTS update_state
                 )
             else:
                 self.conn.execute(
-                    "REPLACE INTO update_state (id, pts, qts, date, seq)"
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO update_state (id, pts, qts, date, seq) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET "
+                    "pts = CASE "
+                    "WHEN excluded.pts IS NULL THEN pts "
+                    "WHEN pts IS NULL OR excluded.pts > pts THEN excluded.pts "
+                    "ELSE pts END, "
+                    "qts = CASE "
+                    "WHEN excluded.qts IS NULL THEN qts "
+                    "WHEN qts IS NULL OR excluded.qts > qts THEN excluded.qts "
+                    "ELSE qts END, "
+                    "date = COALESCE(excluded.date, date), "
+                    "seq = COALESCE(excluded.seq, seq)",
                     value,
                 )
         return None

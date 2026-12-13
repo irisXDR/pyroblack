@@ -182,7 +182,7 @@ class Session:
         self._handler_lock = asyncio.Lock()
         self._packet_tasks = set()
         self._packet_semaphore = asyncio.Semaphore(Session.MAX_INFLIGHT_PACKETS)
-        self._update_semaphore = asyncio.Semaphore(32)
+        self._update_semaphore = asyncio.Semaphore(1)
         self._pending_updates = 0
         self._dropped_updates = 0
         self._invoke_semaphore = (
