@@ -105,15 +105,15 @@ def write_human_summary(output: Path, payload: dict) -> None:
         f"Commit: `{payload.get('environment', {}).get('commit')}`",
         f"Crypto backend: `{payload.get('environment', {}).get('crypto_backend')}`",
         "",
-        "| Size | Upload MiB/s | Upload s | Download MiB/s | Download s | Exact | FloodWaits |",
-        "| --- | ---: | ---: | ---: | ---: | --- | ---: |",
+        "| Size | Upload MiB/s | Upload s | Download MiB/s | Download s | Exact | FloodWaits | FloodWait seconds |",
+        "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |",
     ]
     for result in payload.get("results", []):
         upload = result.get("upload", {})
         download = result.get("download", {})
         stats = result.get("download_stats_delta", {})
         lines.append(
-            "| {label} | {up_s:.3f} | {up_t:.3f} | {dn_s:.3f} | {dn_t:.3f} | {exact} | {flood} |".format(
+            "| {label} | {up_s:.3f} | {up_t:.3f} | {dn_s:.3f} | {dn_t:.3f} | {exact} | {flood} | {flood_seconds} |".format(
                 label=result.get("label"),
                 up_s=upload.get("mib_per_second", 0),
                 up_t=upload.get("seconds", 0),
@@ -121,6 +121,7 @@ def write_human_summary(output: Path, payload: dict) -> None:
                 dn_t=download.get("seconds", 0),
                 exact=download.get("exact_match"),
                 flood=stats.get("flood_waits", 0),
+                flood_seconds=stats.get("flood_wait_seconds", 0),
             )
         )
     lines.append("")
@@ -154,6 +155,7 @@ async def run_one(client: Client, size: int, workdir: Path) -> dict:
     download_progress.wants_transfer_metadata = True
 
     before_stats = client.download_stats
+    before_upload_stats = client.upload_stats
     rss_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     result = {
         "label": label,
@@ -233,10 +235,23 @@ async def run_one(client: Client, size: int, workdir: Path) -> dict:
             "fetched_chunks",
             "yielded_chunks",
             "flood_waits",
+            "flood_wait_seconds",
             "file_reference_refreshes",
             "worker_failures",
         )
     }
+    after_upload_stats = client.upload_stats
+    result["upload_stats_delta"] = {
+        key: after_upload_stats.get(key, 0) - before_upload_stats.get(key, 0)
+        for key in (
+            "queued_parts",
+            "acked_parts",
+            "flood_waits",
+            "flood_wait_seconds",
+            "queue_full_events",
+        )
+    }
+    result["upload_stats_after"] = after_upload_stats
     result["download_stats_after"] = after_stats
     result["finished_unix"] = time.time()
     return result
