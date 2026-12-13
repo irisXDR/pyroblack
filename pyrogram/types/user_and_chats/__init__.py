@@ -20,6 +20,11 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyroblack.  If not, see <http://www.gnu.org/licenses/>.
 
+from .area_position import AreaPosition
+from .ton_nft import TonNft
+from .ton_nft_attribute import TonNftAttribute
+from .ton_wallet_card import TonWalletCard
+from .ton_wallet_card_sticker import TonWalletCardSticker
 from .birthdate import Birthdate
 from .birthday import Birthday
 from .business_info import BusinessInfo
@@ -93,6 +98,11 @@ from .video_chat_started import VideoChatStarted
 
 __all__ = [
     "AcceptedGiftTypes",
+    "AreaPosition",
+    "TonNft",
+    "TonNftAttribute",
+    "TonWalletCard",
+    "TonWalletCardSticker",
     "Birthdate",
     "Birthday",
     "BotVerification",
