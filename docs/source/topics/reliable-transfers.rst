@@ -144,3 +144,23 @@ Transfer code raises precise subclasses of ``pyrogram.errors.TransferError``:
 ``FileReferenceRefreshError``. They inherit from ``OSError`` for compatibility,
 so existing broad exception handling keeps working while new code can handle
 recoverable cases separately.
+
+Live smoke test
+---------------
+
+A small opt-in live test is available for release validation. It uses in-memory sessions only and reads credentials
+exclusively from environment variables; do not write credentials into source files, shell history, CI logs or the
+session database.
+
+.. code-block:: bash
+
+    PYRO_SMOKE_API_ID=... \
+    PYRO_SMOKE_API_HASH=... \
+    PYRO_SMOKE_BOT_TOKEN=... \
+    PYRO_SMOKE_SESSION_STRING=... \
+    python scripts/live_smoke.py
+
+The smoke test authenticates a bot and user, performs a 64 KiB Saved Messages upload/download round trip, compares the
+payload exactly, deletes the uploaded message, and emits a compact JSON result. Larger transfer, reconnect and soak runs
+should stay opt-in and record the commit, backend, transport mode, account type, byte budget and pacing settings with
+their results.
