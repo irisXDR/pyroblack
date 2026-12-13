@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import os
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
@@ -63,7 +64,7 @@ class Proxy(TypedDict):
 
 class TCP:
     TIMEOUT = 10
-    CONNECT_TIMEOUT = 600
+    CONNECT_TIMEOUT = int(os.environ.get("PYROBLACK_CONNECT_TIMEOUT", 10))
     # Maximum plaintext bytes carried by one MTProto transport frame. The
     # abridged long form can encode at most 0xFFFFFF 4-byte words; use the
     # same ceiling for every transport so malformed intermediate/full frames

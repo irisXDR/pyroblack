@@ -493,6 +493,8 @@ class Client(Methods):
             "flood_waits": 0,
             "queue_full_events": 0,
         }
+        self._dc_options = []
+        self._dc_options_expires = 0
 
         self.is_connected = None
         self.is_initialized = None
@@ -604,6 +606,53 @@ class Client(Methods):
         # Shared per-loop budget bounding queued-but-unsent upload parts across
         # every client on the loop (wzgram parity).
         return transfer_budget(self.MAX_READ_AHEAD_CHUNKS)
+
+    def _set_dc_options(self, options: list, expires: int = 0) -> None:
+        """Cache Telegram-configured DC endpoints for later reconnects."""
+        self._dc_options = list(options)
+        self._dc_options_expires = expires
+
+    def _get_dc_endpoint(
+        self,
+        dc_id: int,
+        *,
+        test_mode: bool,
+        ipv6: bool,
+        media: bool,
+        cdn: bool = False,
+        attempt: int = 0,
+    ) -> tuple[str, int]:
+        """Select a config-supplied endpoint, rotating across healthy choices.
+
+        ``tcpo_only`` endpoints need a transport secret this connection stack
+        does not implement, and CDN/media-only flags are matched deliberately.
+        Static DataCenter entries remain the bootstrap fallback until the first
+        help.GetConfig reply is received.
+        """
+        matches = []
+        for option in self._dc_options:
+            if option.id != dc_id:
+                continue
+            if bool(option.ipv6) != bool(ipv6):
+                continue
+            if bool(option.cdn) != bool(cdn):
+                continue
+            if option.tcpo_only:
+                continue
+            if not media and option.media_only:
+                continue
+            matches.append(option)
+
+        if media:
+            # Prefer media-only edges for media sessions, while retaining
+            # general endpoints as valid fallbacks.
+            matches.sort(key=lambda option: not option.media_only)
+
+        if matches:
+            option = matches[attempt % len(matches)]
+            return option.ip_address, option.port
+
+        return DataCenter(dc_id, test_mode, ipv6, media)
 
     @property
     def upload_stats(self) -> dict:
