@@ -97,6 +97,11 @@ docs = [
     "sphinx-llms-txt==0.7.1",
 ]
 
+warp = [
+    # Opt-in alternative native backend selectable with PYROBLACK_CRYPTO_BACKEND=warpcrypto.
+    "warpcrypto>=2.1.0",
+]
+
 fast = [
     # Official pyroblack speedup: TgCrypto-pyroblack
     # (pack_message/unpack_message + AES).
