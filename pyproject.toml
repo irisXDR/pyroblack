@@ -97,6 +97,14 @@ docs = [
     "sphinx-llms-txt==0.7.1",
 ]
 
+redis = [
+    "redis>=5.0.0",
+]
+
+mongo = [
+    "motor>=3.3.0",
+]
+
 warp = [
     # Opt-in alternative native backend selectable with PYROBLACK_CRYPTO_BACKEND=warpcrypto.
     "warpcrypto>=2.1.0",

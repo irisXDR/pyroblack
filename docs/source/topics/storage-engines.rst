@@ -21,8 +21,9 @@ authorization process from scratch each time, pyroblack needs to store the gener
 Different Storage Engines
 -------------------------
 
-pyroblack offers two different types of storage engines: a **File Storage** and a **Memory Storage**.
-These engines are well integrated in the framework and require a minimal effort to set up. Here's how they work:
+pyroblack offers local **File Storage** and **Memory Storage** plus optional
+remote/hybrid engines for deployments that need a shared backing store. These
+engines are integrated in the framework and require minimal effort to set up.
 
 File Storage
 ^^^^^^^^^^^^
@@ -103,6 +104,53 @@ the Telethon format in pyroblack. Here's an example on how to do it:
 
 And as you can see, it's working perfectly fine, removing just another barrier between the libraries.
 
+
+Redis storage
+-------------
+
+``RedisStorage`` keeps the session hash, peer cache, usernames, and update
+state in Redis. Install the optional driver with ``pip install
+"pyroblack[redis]"`` or pass an existing ``redis.asyncio`` client:
+
+.. code-block:: python
+
+    from pyrogram import Client
+    from pyrogram.storage import RedisStorage
+
+    storage = RedisStorage("my_account", connection="redis://localhost:6379/0")
+
+    async with Client("my_account", storage_engine=storage) as app:
+        print(await app.get_me())
+
+Use a Redis instance with ``maxmemory-policy noeviction`` for session keys. An
+evicted peer row is only a cache miss; an evicted session hash is a lost login.
+
+MongoDB storage
+---------------
+
+``MongoStorage`` keeps the same session state in MongoDB. Install the optional
+driver with ``pip install "pyroblack[mongo]"`` or pass an existing Motor or
+async PyMongo client:
+
+.. code-block:: python
+
+    from pyrogram import Client
+    from pyrogram.storage import MongoStorage
+
+    storage = MongoStorage(
+        "my_account",
+        connection="mongodb://localhost:27017",
+        database="pyroblack",
+    )
+
+    async with Client("my_account", storage_engine=storage) as app:
+        print(await app.get_me())
+
+Remote engines cache session attributes and peer rows in memory so routine
+lookups do not pay a network round trip. Writes still reach the backing store.
+Both engines implement ``export_peers``/``iter_peers`` so they can be used as
+warming backends for ``HybridStorage``.
+
 Hybrid remote-backed storage
 ----------------------------
 
@@ -113,9 +161,9 @@ writes are mirrored synchronously because losing either can force re-login or
 restart update-gap recovery; peer and username cache rows are mirrored through
 a bounded background queue.
 
-The backend may be any object implementing :class:`pyrogram.storage.Storage`,
-so applications can adapt Redis, SQL, or another service without PyroBlack
-depending on those drivers. If the backend implements ``iter_peers(limit=...)``,
+The backend may be ``RedisStorage``, ``MongoStorage``, or any object implementing
+:class:`pyrogram.storage.Storage`; applications can also adapt SQL or another
+service without PyroBlack depending on those drivers. If the backend implements ``iter_peers(limit=...)``,
 rows are warmed into the local cache when opened.
 
 If the mirror queue fills, cache-only peer mirror writes are dropped and counted

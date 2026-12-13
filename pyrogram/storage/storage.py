@@ -245,6 +245,44 @@ class Storage(ABC):
         """
         raise NotImplementedError
 
+
+    async def load_session_string(self, session_string: str) -> None:
+        """Fill this storage from a PyroBlack/Pyrogram exported session string.
+
+        Both the current user-id64 format and the two historical integer-width
+        formats are accepted. Endpoint selection remains the client's normal
+        datacenter/config responsibility because these formats do not carry a
+        server address.
+        """
+        session_string = session_string.strip()
+        decoded = base64.urlsafe_b64decode(
+            session_string + "=" * (-len(session_string) % 4)
+        )
+
+        if len(session_string) == self.SESSION_STRING_SIZE:
+            dc_id, test_mode, auth_key, user_id, is_bot = struct.unpack(
+                self.OLD_SESSION_STRING_FORMAT, decoded
+            )
+            api_id = None
+        elif len(session_string) == self.SESSION_STRING_SIZE_64:
+            dc_id, test_mode, auth_key, user_id, is_bot = struct.unpack(
+                self.OLD_SESSION_STRING_FORMAT_64, decoded
+            )
+            api_id = None
+        else:
+            dc_id, api_id, test_mode, auth_key, user_id, is_bot = struct.unpack(
+                self.SESSION_STRING_FORMAT, decoded
+            )
+
+        await self.dc_id(dc_id)
+        if api_id is not None:
+            await self.api_id(api_id)
+        await self.test_mode(test_mode)
+        await self.auth_key(auth_key)
+        await self.user_id(user_id)
+        await self.is_bot(is_bot)
+        await self.date(0)
+
     async def export_session_string(self) -> str:
         """Exports the session string for the current session.
 
