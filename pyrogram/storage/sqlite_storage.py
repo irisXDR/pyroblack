@@ -169,6 +169,9 @@ class SQLiteStorage(Storage):
         self._loop = None
         self._lock_file = None
         self.conn = None  # type: sqlite3.Connection | None
+        self._cache_write_ops = []
+        self._cache_flush_task = None
+        self.CACHE_WRITE_BATCH_INTERVAL = 0.1
 
         self.session_string = (
             session_string.strip()
@@ -561,6 +564,14 @@ CREATE TABLE IF NOT EXISTS update_state
         await self.loop.run_in_executor(self.executor, self.conn.commit)
 
     async def close(self) -> None:
+        if self._cache_flush_task is not None and not self._cache_flush_task.done():
+            # The delay is bounded to CACHE_WRITE_BATCH_INTERVAL. Cancelling it
+            # could lose a batch that had already been popped for the executor,
+            # so close simply rides out the short delay and then flushes any
+            # writes that raced it.
+            await self._cache_flush_task
+        await self.flush_cache_writes()
+
         if self.conn is not None or self._lock_file is not None:
             await self.loop.run_in_executor(self.executor, self._close_impl)
         self.executor.shutdown()
@@ -574,58 +585,112 @@ CREATE TABLE IF NOT EXISTS update_state
             with contextlib.suppress(FileNotFoundError):
                 Path(str(self.database) + ".lock").unlink()
 
+    def _update_peers_sql(self, peers) -> None:
+        peers_data = []
+        usernames_data = []
+        ids_to_delete = []
+        for id, access_hash, type, usernames, phone_number in peers:
+            ids_to_delete.append((id,))
+            peers_data.append((id, access_hash, type, phone_number))
+
+            if usernames:
+                usernames_data.extend([(id, username) for username in usernames])
+
+        self.conn.executemany(
+            "REPLACE INTO peers (id, access_hash, type, phone_number) VALUES (?, ?, ?, ?)",
+            peers_data,
+        )
+
+        self.conn.executemany(
+            "DELETE FROM usernames WHERE id = ?",
+            ids_to_delete,
+        )
+
+        if usernames_data:
+            self.conn.executemany(
+                "REPLACE INTO usernames (id, username) VALUES (?, ?)",
+                usernames_data,
+            )
+
     def _update_peers_impl(self, peers) -> None:
         with self.conn:
-            peers_data = []
-            usernames_data = []
-            ids_to_delete = []
-            for id, access_hash, type, usernames, phone_number in peers:
-                ids_to_delete.append((id,))
-                peers_data.append((id, access_hash, type, phone_number))
+            self._update_peers_sql(peers)
 
-                if usernames:
-                    usernames_data.extend([(id, username) for username in usernames])
+    async def _queue_cache_write(self, kind: str, payload) -> None:
+        """Queue a loss-tolerant cache write for one batched transaction.
 
-            self.conn.executemany(
-                "REPLACE INTO peers (id, access_hash, type, phone_number) VALUES (?, ?, ?, ?)",
-                peers_data,
+        Peer/username cache writes are rebuildable, so they may wait briefly to
+        coalesce. Auth keys, endpoint state and update state deliberately do not
+        use this path: those writes remain immediate because their crash window
+        affects correctness rather than cache freshness.
+        """
+        future = self.loop.create_future()
+        self._cache_write_ops.append((kind, payload, future))
+
+        if self._cache_flush_task is None or self._cache_flush_task.done():
+            self._cache_flush_task = self.loop.create_task(
+                self._flush_cache_writes_later()
             )
 
-            self.conn.executemany(
-                "DELETE FROM usernames WHERE id = ?",
-                ids_to_delete,
-            )
+        await future
 
-            if usernames_data:
-                self.conn.executemany(
-                    "REPLACE INTO usernames (id, username) VALUES (?, ?)",
-                    usernames_data,
+    async def _flush_cache_writes_later(self) -> None:
+        await asyncio.sleep(self.CACHE_WRITE_BATCH_INTERVAL)
+        await self.flush_cache_writes()
+
+    def _flush_cache_writes_impl(self, ops) -> None:
+        with self.conn:
+            for kind, payload, _future in ops:
+                if kind == "peers":
+                    self._update_peers_sql(payload)
+                elif kind == "usernames":
+                    self._update_usernames_sql(payload)
+                else:
+                    msg = f"Unknown cache write kind: {kind}"
+                    raise ValueError(msg)
+
+    async def flush_cache_writes(self) -> None:
+        """Flush queued peer/username writes, preserving their original order."""
+        while self._cache_write_ops:
+            ops = self._cache_write_ops
+            self._cache_write_ops = []
+            try:
+                await self.loop.run_in_executor(
+                    self.executor, self._flush_cache_writes_impl, ops
                 )
+            except Exception as e:
+                for _kind, _payload, future in ops:
+                    if not future.done():
+                        future.set_exception(e)
+                raise
+
+            for _kind, _payload, future in ops:
+                if not future.done():
+                    future.set_result(None)
 
     async def update_peers(self, peers: list[tuple[int, int, str, list[str], str]]):
-        return await self.loop.run_in_executor(
-            self.executor, self._update_peers_impl, peers
+        return await self._queue_cache_write("peers", peers)
+
+    def _update_usernames_sql(self, usernames: list[tuple[int, list[str]]]) -> None:
+        self.conn.executemany(
+            "DELETE FROM usernames WHERE id = ?", [(id,) for id, _ in usernames]
+        )
+
+        self.conn.executemany(
+            "REPLACE INTO usernames (id, username) VALUES (?, ?)",
+            [
+                (id, username)
+                for id, usernames in usernames
+                for username in usernames
+            ],
         )
 
     def _update_usernames_impl(self, usernames: list[tuple[int, list[str]]]) -> None:
         with self.conn:
-            self.conn.executemany(
-                "DELETE FROM usernames WHERE id = ?", [(id,) for id, _ in usernames]
-            )
-
-            self.conn.executemany(
-                "REPLACE INTO usernames (id, username) VALUES (?, ?)",
-                [
-                    (id, username)
-                    for id, usernames in usernames
-                    for username in usernames
-                ],
-            )
+            self._update_usernames_sql(usernames)
 
     async def update_usernames(self, usernames: list[tuple[int, list[str]]]):
-        return await self.loop.run_in_executor(
-            self.executor, self._update_usernames_impl, usernames
-        )
+        return await self._queue_cache_write("usernames", usernames)
 
     def _update_state_impl(self, value: tuple[int, int, int, int, int] = _MISSING):
         if value is _MISSING:
