@@ -2375,31 +2375,15 @@ class Client(Methods):
         primary = await get_session(self, dc_id)
         return primary.auth_key
 
-    @contextlib.asynccontextmanager
-    async def _media_pool(self, dc_id: int, n: int):
+    def _media_pool(self, dc_id: int, n: int) -> MediaPoolLease:
         """Lease the shared media pool for ``dc_id``, sized by total demand.
 
         Concurrent callers add their demand so the pool is built once to the
         aggregate size (capped by ``MEDIA_POOL_CAP``) instead of being rebuilt
-        per transfer.
+        per transfer. The returned :class:`MediaPoolLease` owns that demand
+        until its asynchronous context exits.
         """
-        self._media_pool_demand[dc_id] = self._media_pool_demand.get(dc_id, 0) + n
-        task = asyncio.ensure_future(
-            self._get_media_session_pool(
-                dc_id, min(self._media_pool_demand[dc_id], self.MEDIA_POOL_CAP)
-            )
-        )
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())
-
-        try:
-            yield task
-        finally:
-            remaining = self._media_pool_demand.get(dc_id, n) - n
-
-            if remaining > 0:
-                self._media_pool_demand[dc_id] = remaining
-            else:
-                self._media_pool_demand.pop(dc_id, None)
+        return MediaPoolLease(self, dc_id, n)
 
     async def _make_media_session(
         self,

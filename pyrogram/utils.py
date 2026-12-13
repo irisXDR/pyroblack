@@ -39,10 +39,11 @@ from types import SimpleNamespace
 import pyrogram
 from pyrogram import enums, raw, types
 from pyrogram.file_id import DOCUMENT_TYPES, PHOTO_TYPES, FileId, FileType
+from pyrogram.tasks import BackgroundTasks
 
 log = logging.getLogger(__name__)
 
-_background_tasks = set()
+_background_tasks = BackgroundTasks("pyrogram")
 
 
 def run_in_background(
@@ -55,20 +56,7 @@ def run_in_background(
     are a common source of half-dead background state. Keep each task alive
     until completion and always consume its exception.
     """
-    task = (loop or get_event_loop()).create_task(coro)
-
-    _background_tasks.add(task)
-
-    def _done(done: asyncio.Task) -> None:
-        _background_tasks.discard(done)
-        if done.cancelled():
-            return
-        exc = done.exception()
-        if exc is not None:
-            log.error("Background task failed: %s", exc, exc_info=exc)
-
-    task.add_done_callback(_done)
-    return task
+    return _background_tasks.create(coro, loop or get_event_loop())
 
 
 PyromodConfig = SimpleNamespace(
