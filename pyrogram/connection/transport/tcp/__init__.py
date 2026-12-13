@@ -26,6 +26,7 @@ from .tcp_abridged_o import TCPAbridgedO
 from .tcp_full import TCPFull
 from .tcp_intermediate import TCPIntermediate
 from .tcp_intermediate_o import TCPIntermediateO
+from .tcp_mtproxy_abridged import TCPMTProxyAbridged
 
 # ``Proxy``/``proxy_type_by_scheme`` restored from pyroblack <= 2.7.6.
 __all__ = [
@@ -36,5 +37,6 @@ __all__ = [
     "TCPFull",
     "TCPIntermediate",
     "TCPIntermediateO",
+    "TCPMTProxyAbridged",
     "proxy_type_by_scheme",
 ]

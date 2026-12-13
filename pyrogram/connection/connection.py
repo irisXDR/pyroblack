@@ -78,6 +78,10 @@ class Connection:
         else:
             self.address = DataCenter(dc_id, test_mode, ipv6, media)
         self.mode = protocol_factory or self.MODES.get(mode, TCPAbridged)
+        if proxy and proxy.get("scheme", "").lower() == "mtproxy":
+            # A stock MTProxy expects obfuscated2 abridged framing; the secret
+            # selects the keys, so TCPAbridgedO's secret-less handshake is wrong.
+            self.mode = TCPMTProxyAbridged
         self.crypto_executor = crypto_executor
         self.loop = loop
 
@@ -100,6 +104,8 @@ class Connection:
                 self.crypto_executor,
                 self.loop,
             )
+            shifted_dc_id = self.dc_id + (10000 if self.test_mode else 0)
+            self.protocol.dc_id = -shifted_dc_id if self.media else shifted_dc_id
 
             try:
                 log.info("Connecting...")

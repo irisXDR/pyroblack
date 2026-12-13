@@ -105,27 +105,36 @@ class TCP:
 
         if proxy:
             hostname = proxy.get("hostname")
+            scheme = proxy.get("scheme", "").lower()
 
-            try:
-                ip_address = ipaddress.ip_address(hostname)
-            except ValueError:
-                self.socket = socks.socksocket(socket.AF_INET)
+            if scheme == "mtproxy":
+                # MTProxy is not a SOCKS/HTTP relay: the proxy itself is the TCP
+                # endpoint and the MTProto obfuscated2 stream is spoken through it.
+                self.socket = socket.socket(
+                    socket.AF_INET6 if ipv6 else socket.AF_INET,
+                )
+                self.socket.setblocking(False)
             else:
-                if isinstance(ip_address, ipaddress.IPv6Address):
-                    self.socket = socks.socksocket(socket.AF_INET6)
-                else:
+                try:
+                    ip_address = ipaddress.ip_address(hostname)
+                except ValueError:
                     self.socket = socks.socksocket(socket.AF_INET)
+                else:
+                    if isinstance(ip_address, ipaddress.IPv6Address):
+                        self.socket = socks.socksocket(socket.AF_INET6)
+                    else:
+                        self.socket = socks.socksocket(socket.AF_INET)
 
-            self.socket.set_proxy(
-                proxy_type=getattr(socks, proxy.get("scheme").upper()),
-                addr=hostname,
-                port=proxy.get("port"),
-                username=proxy.get("username"),
-                password=proxy.get("password"),
-            )
+                self.socket.set_proxy(
+                    proxy_type=getattr(socks, proxy.get("scheme").upper()),
+                    addr=hostname,
+                    port=proxy.get("port"),
+                    username=proxy.get("username"),
+                    password=proxy.get("password"),
+                )
 
-            # PySocks still needs a blocking connect; keep the timeout for that path.
-            self.socket.settimeout(TCP.TIMEOUT)
+                # PySocks still needs a blocking connect; keep the timeout for that path.
+                self.socket.settimeout(TCP.TIMEOUT)
             log.info("Using proxy %s", hostname)
         else:
             # Native non-blocking socket so we can use asyncio sock_connect
@@ -136,7 +145,17 @@ class TCP:
             self.socket.setblocking(False)
 
     async def connect(self, address: tuple) -> None:
-        if self.proxy:
+        if self.proxy and self.proxy.get("scheme", "").lower() == "mtproxy":
+            proxy_address = (self.proxy.get("hostname"), int(self.proxy.get("port")))
+            try:
+                await asyncio.wait_for(
+                    self.loop.sock_connect(self.socket, proxy_address),
+                    TCP.CONNECT_TIMEOUT,
+                )
+            except asyncio.TimeoutError:
+                msg = "Connection timed out"
+                raise TimeoutError(msg)
+        elif self.proxy:
             # PySocks connect is blocking — raise the socket timeout to match
             # CONNECT_TIMEOUT, then offload to a throwaway executor.
             self.socket.settimeout(TCP.CONNECT_TIMEOUT)
