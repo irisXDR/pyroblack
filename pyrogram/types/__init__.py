@@ -31,6 +31,7 @@ from . import (
     input_message_content,
     input_paid_media,
     input_privacy_rule,
+    payments,
     stats,
     message_origin,
     messages_and_media,
@@ -47,6 +48,7 @@ from .input_media import *
 from .input_message_content import *
 from .input_paid_media import *
 from .input_privacy_rule import *
+from .payments import *
 from .list import List
 from .message_origin import *
 from .messages_and_media import *
@@ -78,6 +80,7 @@ __all__ += [
     *input_message_content.__all__,
     *input_paid_media.__all__,
     *input_privacy_rule.__all__,
+    *payments.__all__,
     *stats.__all__,
     *message_origin.__all__,
     *messages_and_media.__all__,
