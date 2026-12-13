@@ -183,3 +183,16 @@ PyroBlack taking a hard dependency on those drivers. If the backend implements
 If the mirror queue fills, cache-only peer mirror writes are dropped and counted
 in ``dropped_backend_writes``. A hard kill can still lose writes that have not
 drained; call ``close()`` during orderly shutdown.
+
+
+Adaptive download concurrency
+-----------------------------
+
+Parallel downloads are deliberately congestion-aware. ``DOWNLOAD_POOL_SIZE``
+defaults to 8 and may be overridden with ``PYROBLACK_DOWNLOAD_POOL_SIZE``.
+The per-datacenter request gate starts conservatively, increases only after
+consecutive clean responses, reduces concurrency on FloodWait or sustained
+request pressure, and treats simultaneous FloodWait reports from parallel
+workers as one congestion episode rather than compounding the reduction.
+This keeps the client responsive to Telegram backpressure instead of turning
+large transfers into flood/retry feedback loops.

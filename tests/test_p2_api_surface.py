@@ -86,6 +86,7 @@ def test_advanced_widget_share_theme_and_no_paid_surface():
         "get_rich_message",
         "send_message_draft",
         "summarize_text",
+        "compose_text_with_ai",
         "edit_message_widget_data",
         "edit_shared_widget_data",
         "send_shared_widget",

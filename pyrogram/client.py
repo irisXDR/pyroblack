@@ -305,7 +305,9 @@ class Client(Methods):
     # flight). Per-stream ceiling ≈ POOL_SIZE x chunk_size / RTT:
     # 8 x 1 MiB @50ms ≈ 160 MiB/s, @80ms ≈ 100 MiB/s. Bounded globally
     # by the process download budget (streaming.py).
-    DOWNLOAD_POOL_SIZE = 8
+    DOWNLOAD_POOL_SIZE = int(
+        os.environ.get("PYROBLACK_DOWNLOAD_POOL_SIZE", 8)
+    )
     MAX_CACHE_SIZE = 10000
 
     # Media-session pool ceiling shared by concurrent uploads on one DC

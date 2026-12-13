@@ -168,9 +168,15 @@ class RequestGate:
             self.in_flight = max(0, self.in_flight - 1)
             now = time.monotonic()
             if flood:
-                self.slots = max(1, self.slots // 2)
+                # Parallel workers normally observe the same FloodWait episode
+                # together. Treat simultaneous reports as one congestion signal:
+                # halving once is a useful correction, but halving once per worker
+                # collapses an eight-slot lane to one slot from a single server
+                # episode and needlessly extends multi-GiB transfers.
+                if self._clamp_until <= now:
+                    self.slots = max(1, self.slots // 2)
+                    self._clamp_until = now + self._cooldown_s
                 self._successes = 0
-                self._clamp_until = now + self._cooldown_s
             elif pressure:
                 self.slots = max(1, self.slots - 1)
                 self._successes = 0
