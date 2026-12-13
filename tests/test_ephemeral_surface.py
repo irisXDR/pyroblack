@@ -64,3 +64,19 @@ async def test_send_and_delete_ephemeral_message_rpc_shapes(monkeypatch):
     assert isinstance(delete, raw.functions.ephemeral.DeleteMessage)
     assert delete.id == 10
     client.executor.shutdown(wait=False)
+
+
+
+def test_ephemeral_management_surface():
+    import pyrogram
+
+    for name in (
+        "edit_ephemeral_message_caption",
+        "edit_ephemeral_message_media",
+        "edit_ephemeral_message_reply_markup",
+        "get_ephemeral_callback_answer",
+        "get_welcome_messages",
+        "delete_welcome_message",
+        "delete_all_welcome_messages",
+    ):
+        assert hasattr(pyrogram.Client, name), name

@@ -15,6 +15,7 @@ class SendEphemeralMessage:
         reply_parameters: types.ReplyParameters | None = None,
         reply_markup: types.InlineKeyboardMarkup | types.ReplyKeyboardMarkup | types.ReplyKeyboardRemove | types.ForceReply | None = None,
         query_id: int | None = None,
+        welcome: bool | None = None,
     ) -> types.Message | None:
         """Send an ephemeral message visible only to ``receiver_id`` in a chat."""
         plain_text, entities = (
@@ -31,6 +32,7 @@ class SendEphemeralMessage:
                 reply_to=await utils._get_reply_message_parameters(self, None, reply_parameters),
                 reply_markup=await reply_markup.write(self) if reply_markup else None,
                 query_id=query_id,
+                welcome=welcome,
             ),
         )
 
