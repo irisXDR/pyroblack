@@ -510,6 +510,7 @@ class Client(Methods):
             "flood_waits": 0,
             "flood_wait_seconds": 0,
             "queue_full_events": 0,
+            "active_workers": 0,
         }
         self._dc_options = []
         self._dc_options_expires = 0
@@ -522,6 +523,7 @@ class Client(Methods):
             "yielded_chunks": 0,
             "flood_waits": 0,
             "flood_wait_seconds": 0,
+            "active_workers": 0,
             "file_reference_refreshes": 0,
             "worker_failures": 0,
         }
@@ -702,6 +704,7 @@ class Client(Methods):
                     "slots": gate.slots,
                     "max_slots": gate.max_slots,
                     "in_flight": gate.in_flight,
+                    "flood_cooldown_seconds": max(0.0, gate._clamp_until - time.monotonic()),
                 }
                 for dc_id, gate in self.__dict__.get("_request_gates", {}).items()
             },

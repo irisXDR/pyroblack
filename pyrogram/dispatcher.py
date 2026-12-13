@@ -174,6 +174,8 @@ class Dispatcher:
         self.locks_list = []
 
         self.updates_queue = asyncio.Queue(maxsize=self.UPDATE_QUEUE_SIZE)
+        self.enqueued_updates = 0
+        self.dropped_updates = 0
         self.groups = OrderedDict()
         self.starting = False
         self.unread_warned = False
@@ -426,6 +428,8 @@ class Dispatcher:
     def stats(self) -> dict:
         return {
             "queued_updates": self.updates_queue.qsize(),
+            "enqueued_updates": self.enqueued_updates,
+            "dropped_updates": self.dropped_updates,
             "update_queue_capacity": self.updates_queue.maxsize,
             "handler_workers": len(self.handler_worker_tasks),
         }
@@ -437,6 +441,7 @@ class Dispatcher:
 
         try:
             self.updates_queue.put_nowait((update, users, chats))
+            self.enqueued_updates += 1
             return True
         except asyncio.QueueFull:
             pass
@@ -448,6 +453,7 @@ class Dispatcher:
                     "Dropping updates: no handler worker is running to read them. "
                     "Start the client or pass no_updates=True."
                 )
+            self.dropped_updates += 1
             return False
 
         try:
@@ -463,7 +469,9 @@ class Dispatcher:
                 self.ENQUEUE_TIMEOUT,
                 self.updates_queue.maxsize,
             )
+            self.dropped_updates += 1
             return False
+        self.enqueued_updates += 1
         return True
 
     async def start(self) -> None:

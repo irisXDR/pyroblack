@@ -386,6 +386,13 @@ class DownloadTransfer:
                     received = {}
                     data_ready = asyncio.Event()
 
+                    async def _tracked_worker(i: int) -> None:
+                        client._download_telemetry["active_workers"] += 1
+                        try:
+                            await _worker(i)
+                        finally:
+                            client._download_telemetry["active_workers"] -= 1
+
                     async def _worker(i: int) -> None:
                         lane_location, lane_pool, lane_gate, lane_client, lane_fid = (
                             lanes[i % n_lanes]
@@ -500,7 +507,7 @@ class DownloadTransfer:
 
                     tasks = []
                     for i in range(n_parallel):
-                        task = asyncio.ensure_future(_worker(i))
+                        task = asyncio.ensure_future(_tracked_worker(i))
                         task.add_done_callback(lambda _t: data_ready.set())
                         tasks.append(task)
 
@@ -773,6 +780,13 @@ class UploadTransfer:
                 return None
 
             async def worker(session) -> None:
+                client._upload_telemetry["active_workers"] += 1
+                try:
+                    await _worker_loop(session)
+                finally:
+                    client._upload_telemetry["active_workers"] -= 1
+
+            async def _worker_loop(session) -> None:
                 while True:
                     data = await queue.get()
 

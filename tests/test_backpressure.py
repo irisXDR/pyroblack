@@ -18,6 +18,8 @@ async def test_dispatcher_queue_is_bounded_and_drops_without_workers():
         assert await client.dispatcher.enqueue_update(object(), {}, {})
 
     assert not await client.dispatcher.enqueue_update(object(), {}, {})
+    assert client.dispatcher.stats["enqueued_updates"] == 256
+    assert client.dispatcher.stats["dropped_updates"] == 1
     client.executor.shutdown(wait=False)
 
 
