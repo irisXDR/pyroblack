@@ -21,8 +21,9 @@
 #  along with Pyroblack.  If not, see <http://www.gnu.org/licenses/>.
 
 from .file_storage import FileStorage
+from .hybrid_storage import HybridStorage
 from .memory_storage import MemoryStorage
 from .sqlite_storage import SQLiteStorage
 from .storage import Storage
 
-__all__ = ["FileStorage", "MemoryStorage", "SQLiteStorage", "Storage"]
+__all__ = ["FileStorage", "HybridStorage", "MemoryStorage", "SQLiteStorage", "Storage"]

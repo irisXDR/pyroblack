@@ -164,3 +164,22 @@ The smoke test authenticates a bot and user, performs a 64 KiB Saved Messages up
 payload exactly, deletes the uploaded message, and emits a compact JSON result. Larger transfer, reconnect and soak runs
 should stay opt-in and record the commit, backend, transport mode, account type, byte budget and pacing settings with
 their results.
+
+Hybrid and remote-backed storage
+--------------------------------
+
+``HybridStorage`` is a local-first storage engine intended for applications
+that need a shared or remote backing store without paying network latency on
+every peer lookup. Reads come from a local SQLite cache. Authentication and
+update-state writes are mirrored synchronously because losing either can force
+re-login or restart update-gap recovery; peer/username cache rows are mirrored
+through a bounded background queue.
+
+The backend may be any object implementing :class:`pyrogram.storage.Storage`.
+Applications can therefore adapt Redis, SQL, or another service without
+PyroBlack taking a hard dependency on those drivers. If the backend implements
+``iter_peers(limit=...)``, rows are warmed into the local cache when opened.
+
+If the mirror queue fills, cache-only peer mirror writes are dropped and counted
+in ``dropped_backend_writes``. A hard kill can still lose writes that have not
+drained; call ``close()`` during orderly shutdown.

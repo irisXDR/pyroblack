@@ -80,6 +80,10 @@ from .folder_invite_link import FolderInviteLink
 from .global_privacy_settings import GlobalPrivacySettings
 from .rtmp_url import RtmpUrl
 from .user_rating import UserRating
+from .ton_wallet_ownership_proof import TonWalletOwnershipProof
+from .ton_wallet_ownership_proof_challenge import TonWalletOwnershipProofChallenge
+from .ton_wallet_state import TonWalletState
+from .user_ton_wallet_address import UserTonWalletAddress
 from .verification_status import VerificationStatus
 from .video_chat_ended import VideoChatEnded
 from .video_chat_members_invited import VideoChatMembersInvited
@@ -143,6 +147,10 @@ __all__ = [
     "RtmpUrl",
     "User",
     "UserRating",
+    "UserTonWalletAddress",
+    "TonWalletState",
+    "TonWalletOwnershipProofChallenge",
+    "TonWalletOwnershipProof",
     "UserShared",
     "Username",
     "UsersShared",

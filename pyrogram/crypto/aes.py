@@ -22,12 +22,15 @@
 
 """AES primitives used by MTProto.
 
-Backend priority:
+Backend priority in ``auto`` mode:
 
 1. **tgcrypto** (``TgCrypto-pyroblack``) — GIL-releasing C extension with
    full MTProto pack/unpack. This is pyroblack's official speedup package
    (warpcrypto-equivalent API; no separate warpcrypto dependency needed).
 2. **pyaes** — pure Python fallback (slow; always works)
+
+Set ``PYROBLACK_CRYPTO_BACKEND`` to ``tgcrypto`` or ``pyaes`` to
+make the choice explicit instead of using automatic fallback.
 
 Install speedups with::
 
@@ -39,6 +42,7 @@ Install speedups with::
 from __future__ import annotations
 
 import logging
+import os
 
 log = logging.getLogger(__name__)
 
@@ -172,19 +176,32 @@ def _bind_pyaes():
     return ige256_encrypt, ige256_decrypt, ctr256_encrypt, ctr256_decrypt, xor
 
 
-try:
-    (
-        ige256_encrypt,
-        ige256_decrypt,
-        ctr256_encrypt,
-        ctr256_decrypt,
-        xor,
-    ) = _bind_tgcrypto()
-except ImportError:
-    (
-        ige256_encrypt,
-        ige256_decrypt,
-        ctr256_encrypt,
-        ctr256_decrypt,
-        xor,
-    ) = _bind_pyaes()
+def _bind_requested_backend():
+    requested = os.environ.get("PYROBLACK_CRYPTO_BACKEND", "auto").strip().lower()
+
+    if requested in ("auto", ""):
+        try:
+            return _bind_tgcrypto()
+        except ImportError:
+            return _bind_pyaes()
+
+    if requested in ("tgcrypto", "native", "fast"):
+        return _bind_tgcrypto()
+
+    if requested in ("pyaes", "python", "pure-python"):
+        return _bind_pyaes()
+
+    msg = (
+        "PYROBLACK_CRYPTO_BACKEND must be one of auto, tgcrypto, or pyaes; "
+        f"got {requested!r}"
+    )
+    raise ValueError(msg)
+
+
+(
+    ige256_encrypt,
+    ige256_decrypt,
+    ctr256_encrypt,
+    ctr256_decrypt,
+    xor,
+) = _bind_requested_backend()
