@@ -72,18 +72,21 @@ class Storage(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def update_peers(self, peers: list[tuple[int, int, str, str]]) -> None:
+    async def update_peers(
+        self, peers: list[tuple[int, int, str, list[str] | None, str]]
+    ) -> None:
         """Update the peers table with the provided information.
 
         Parameters
         ----------
-            peers (``list[tuple[int, int, str, str]]``):
+            peers (``list[tuple[int, int, str, list[str] | None, str]]``):
                 A list of tuples containing the
                 information of the peers to be updated. Each tuple must contain the following
                 information:
                 - ``int``: The peer id.
                 - ``int``: The peer access hash.
                 - ``str``: The peer type (user, chat or channel).
+                - ``list[str] | None``: The peer usernames (if any).
                 - ``str``: The peer phone number (if any).
 
         """
