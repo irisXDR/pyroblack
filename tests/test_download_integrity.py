@@ -129,3 +129,39 @@ async def test_parallel_download_readahead_is_bounded(monkeypatch):
 
     await stream.aclose()
     client.executor.shutdown(wait=False)
+
+
+class HangingFakeMediaSession(CountingFakeMediaSession):
+    def __init__(self, file_size, hang_offset):
+        super().__init__(file_size)
+        self.hang_offset = hang_offset
+
+    async def invoke(self, query, **kwargs):
+        self.calls += 1
+        if query.offset == self.hang_offset:
+            await asyncio.sleep(60)
+        size = max(0, min(query.limit, self.file_size - query.offset))
+        return raw.types.upload.File(
+            type=raw.types.storage.FileUnknown(),
+            mtime=0,
+            bytes=b"x" * size,
+        )
+
+
+@pytest.mark.asyncio
+async def test_parallel_download_close_cancels_workers_promptly(monkeypatch):
+    small_chunk = 4096
+    file_size = small_chunk * 200
+    hang_offset = small_chunk * 20
+    session = HangingFakeMediaSession(file_size, hang_offset)
+    client = make_client(monkeypatch, session)
+
+    stream = client.get_file(
+        make_file_id(), file_size=file_size, chunk_size=small_chunk
+    )
+    await stream.__anext__()
+    await stream.__anext__()
+    await asyncio.sleep(0.05)
+
+    await asyncio.wait_for(stream.aclose(), timeout=5)
+    client.executor.shutdown(wait=False)
