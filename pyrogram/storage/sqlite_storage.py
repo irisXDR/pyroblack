@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import logging
@@ -159,7 +160,7 @@ class SQLiteStorage(Storage):
         super().__init__(name)
 
         self._executor = None
-        self.loop = utils.get_event_loop()
+        self._loop = None
         self.conn = None  # type: sqlite3.Connection | None
 
         self.session_string = (
@@ -181,6 +182,26 @@ class SQLiteStorage(Storage):
         if self._executor is None:
             self._executor = ThreadPoolExecutor(1)
         return self._executor
+
+
+    @property
+    def loop(self):
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            if self._loop is None:
+                self._loop = utils.get_event_loop()
+            return self._loop
+
+        if self._loop is running:
+            return running
+
+        if self._loop is not None and self._loop.is_running():
+            msg = "Storage is bound to a different running event loop"
+            raise RuntimeError(msg)
+
+        self._loop = running
+        return running
 
     def _vacuum(self) -> None:
         with self.conn:

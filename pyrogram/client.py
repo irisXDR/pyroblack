@@ -526,7 +526,38 @@ class Client(Methods):
         self._recovering = set()
         self._last_update_monotonic = time.monotonic()
 
-        self.loop = utils.get_event_loop()
+        self.loop = None
+
+    @property
+    def loop(self) -> asyncio.AbstractEventLoop:
+        """Return the running loop this client is bound to.
+
+        Clients are often constructed before ``asyncio.run()`` starts the real
+        application loop. Resolve the loop lazily, replace stale non-running
+        loops, and fail loudly if an already-bound client is used from another
+        live loop.
+        """
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            if self._loop is None:
+                self._loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(self._loop)
+            return self._loop
+
+        if self._loop is running:
+            return running
+
+        if self._loop is not None and self._loop.is_running():
+            msg = "Client is bound to a different running event loop"
+            raise RuntimeError(msg)
+
+        self._loop = running
+        return running
+
+    @loop.setter
+    def loop(self, value: asyncio.AbstractEventLoop | None) -> None:
+        self._loop = value
 
     def __enter__(self):
         return self.start()

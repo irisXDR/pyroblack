@@ -73,7 +73,8 @@ class Restart:
         """
 
         async def do_it() -> None:
-            await self.stop()
+            await self.terminate(clear_handlers=False)
+            await self.disconnect()
             await self.start()
 
         if block:

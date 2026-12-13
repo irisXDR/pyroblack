@@ -452,7 +452,7 @@ class Dispatcher:
         finally:
             self.starting = False
 
-    async def stop(self) -> None:
+    async def stop(self, clear_handlers: bool = True) -> None:
         if callable(self.client.stop_handler):
             try:
                 await self.client.stop_handler(self.client)
@@ -498,43 +498,65 @@ class Dispatcher:
 
             self.handler_worker_tasks.clear()
             self.locks_list.clear()
-            self.groups.clear()
+            if clear_handlers:
+                self.groups.clear()
 
             log.info("Stopped %s HandlerTasks", self.client.workers)
 
     def add_handler(self, handler, group: int) -> None:
+        def add_nowait() -> None:
+            if group not in self.groups:
+                self.groups[group] = []
+                self.groups = OrderedDict(sorted(self.groups.items()))
+
+            self.groups[group].append(handler)
+
         async def fn() -> None:
-            for lock in self.locks_list:
-                await lock.acquire()
-
+            acquired = []
             try:
-                if group not in self.groups:
-                    self.groups[group] = []
-                    self.groups = OrderedDict(sorted(self.groups.items()))
-
-                self.groups[group].append(handler)
+                for lock in list(self.locks_list):
+                    await lock.acquire()
+                    acquired.append(lock)
+                add_nowait()
             finally:
-                for lock in self.locks_list:
+                for lock in acquired:
                     lock.release()
 
-        utils.run_in_background(fn(), self.client.loop)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # Handlers are commonly registered before asyncio.run() creates the
+            # application loop. Mutate synchronously rather than scheduling into
+            # a constructor-time loop that may never run.
+            add_nowait()
+        else:
+            utils.run_in_background(fn(), self.client.loop)
 
     def remove_handler(self, handler, group: int) -> None:
+        def remove_nowait() -> None:
+            if group not in self.groups:
+                msg = f"Group {group} does not exist. Handler was not removed."
+                raise ValueError(msg)
+
+            self.groups[group].remove(handler)
+
         async def fn() -> None:
-            for lock in self.locks_list:
-                await lock.acquire()
-
+            acquired = []
             try:
-                if group not in self.groups:
-                    msg = f"Group {group} does not exist. Handler was not removed."
-                    raise ValueError(msg)
-
-                self.groups[group].remove(handler)
+                for lock in list(self.locks_list):
+                    await lock.acquire()
+                    acquired.append(lock)
+                remove_nowait()
             finally:
-                for lock in self.locks_list:
+                for lock in acquired:
                     lock.release()
 
-        utils.run_in_background(fn(), self.client.loop)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            remove_nowait()
+        else:
+            utils.run_in_background(fn(), self.client.loop)
 
     async def handler_worker(self, lock) -> None:
         while True:
