@@ -196,3 +196,14 @@ request pressure, and treats simultaneous FloodWait reports from parallel
 workers as one congestion episode rather than compounding the reduction.
 This keeps the client responsive to Telegram backpressure instead of turning
 large transfers into flood/retry feedback loops.
+
+
+Crypto backend selection
+------------------------
+
+The ``auto`` crypto mode prefers ``TgCrypto-pyroblack`` and falls back to the
+pure-Python implementation. ``PYROBLACK_CRYPTO_BACKEND`` can force
+``tgcrypto``, ``warpcrypto``, or ``pyaes``. WarpCrypto remains opt-in: on the
+benchmark VM it improved CTR and MTProto packing throughput but did not improve
+IGE round-trip throughput versus TgCrypto, so PyroBlack does not silently
+replace the established backend.
