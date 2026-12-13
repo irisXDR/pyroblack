@@ -26,6 +26,8 @@ import os
 import re
 import shutil
 import hashlib
+import time
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -34,6 +36,7 @@ from typing import NamedTuple
 # from black import format_str, FileMode
 
 HOME_PATH = Path("compiler/api")
+COMPILER_VERSION = "pyroblack-api-compiler/1"
 DESTINATION_PATH = Path("pyrogram/raw")
 NOTICE_PATH = "NOTICE"
 
@@ -750,9 +753,18 @@ def start(format: bool = False) -> None:
     with open(DESTINATION_PATH / "all.py", "w", encoding="utf-8") as f:
         f.write(notice + "\n\n")
         f.write(WARNING + "\n\n")
+        generated_at_unix = int(os.environ.get("SOURCE_DATE_EPOCH", time.time()))
+        generated_at = datetime.fromtimestamp(
+            generated_at_unix, tz=timezone.utc
+        ).isoformat()
+        schema_preview = schema_source != "main_api.tl"
         f.write(f"layer = {layer}\n")
         f.write(f'schema_source = "{schema_source}"\n')
-        f.write(f'schema_sha256 = "{schema_sha256}"\n\n')
+        f.write(f'schema_sha256 = "{schema_sha256}"\n')
+        f.write(f"schema_preview = {schema_preview!r}\n")
+        f.write(f'compiler_version = "{COMPILER_VERSION}"\n')
+        f.write(f"generated_at_unix = {generated_at_unix}\n")
+        f.write(f'generated_at = "{generated_at}"\n\n')
         f.write("objects = {")
 
         for c in combinators:
