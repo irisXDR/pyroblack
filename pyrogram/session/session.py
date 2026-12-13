@@ -221,6 +221,15 @@ class Session:
         self.last_used = time.monotonic()
 
     @property
+    def backpressure_stats(self) -> dict:
+        return {
+            "pending_update_batches": self._pending_updates,
+            "dropped_update_batches": self._dropped_updates,
+            "pending_packets": len(self._packet_tasks),
+            "inflight_requests": len(self.results),
+        }
+
+    @property
     def is_restarting(self) -> bool:
         return self._restart_lock.locked() or self._start_active
 

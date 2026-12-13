@@ -380,6 +380,14 @@ class Dispatcher:
             for key in key_tuple
         }
 
+    @property
+    def stats(self) -> dict:
+        return {
+            "queued_updates": self.updates_queue.qsize(),
+            "update_queue_capacity": self.updates_queue.maxsize,
+            "handler_workers": len(self.handler_worker_tasks),
+        }
+
     async def enqueue_update(self, update, users=None, chats=None) -> bool:
         """Enqueue one parsed-update tuple with an explicit overload policy."""
         if users is None and chats is None and isinstance(update, tuple):
