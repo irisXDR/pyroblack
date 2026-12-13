@@ -30,6 +30,7 @@ import io
 import logging
 import math
 import os
+import sys
 import time
 from hashlib import md5
 from typing import BinaryIO, Callable
@@ -63,15 +64,26 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-async def _stop_workers(queue: asyncio.Queue, workers: list) -> list:
-    """Retire the upload workers and collect what they ended with.
+async def _stop_workers(
+    queue: asyncio.Queue, workers: list, *, drain: bool = True
+) -> list:
+    """Retire upload workers with bounded graceful drain and cancellation.
 
-    The sentinels are what the workers exit on, so the happy path must deliver
-    one to each. But ``queue`` is bounded by the worker count, so once the
-    workers are gone there is nobody to make room and an unconditional ``put``
-    waits for a consumer that will never run — with ``save_file_semaphore``
-    still held, which wedges every other upload on the client.
+    Happy-path shutdown delivers one sentinel per worker. If the bounded queue
+    stays full or a worker is inside a long retry, cancel instead of parking
+    the client-wide upload semaphore behind a consumer that no longer exists.
     """
+    if not drain:
+        for t in workers:
+            if not t.done():
+                t.cancel()
+        try:
+            return await asyncio.wait_for(
+                asyncio.gather(*workers, return_exceptions=True), timeout=3
+            )
+        except asyncio.TimeoutError:
+            return [None for _ in workers]
+
     delivered = 0
 
     for _ in workers:
@@ -79,7 +91,7 @@ async def _stop_workers(queue: asyncio.Queue, workers: list) -> list:
             break
 
         try:
-            await asyncio.wait_for(queue.put(None), Session.MEDIA_WAIT_TIMEOUT)
+            await asyncio.wait_for(queue.put(None), timeout=5)
         except asyncio.TimeoutError:
             break
 
@@ -90,10 +102,56 @@ async def _stop_workers(queue: asyncio.Queue, workers: list) -> list:
             if not t.done():
                 t.cancel()
 
-    return await asyncio.gather(*workers, return_exceptions=True)
+    gather = asyncio.gather(*workers, return_exceptions=True)
+    try:
+        return await asyncio.wait_for(gather, timeout=10)
+    except asyncio.TimeoutError:
+        for t in workers:
+            if not t.done():
+                t.cancel()
+        # The cancellation above normally completes immediately. This second
+        # short gather also consumes worker exceptions, avoiding both leaks and
+        # "exception was never retrieved" noise during shutdown.
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*workers, return_exceptions=True), timeout=2
+            )
+        return [
+            t.exception() if t.done() and not t.cancelled() else None
+            for t in workers
+        ]
 
 
 class SaveFile:
+    def _get_upload_pacer(
+        self,
+        dc_id: int,
+        *,
+        is_bot: bool,
+        is_premium: bool,
+    ) -> AdaptiveBucket:
+        """Return the shared account/DC admission bucket for uploads."""
+        if is_bot:
+            rate = _env_int("PYROBLACK_UPLOAD_RATE_BOT", 32)
+            ceiling = _env_int("PYROBLACK_UPLOAD_RATE_CEILING_BOT", 64)
+        elif is_premium:
+            rate = _env_int("PYROBLACK_UPLOAD_RATE_PREMIUM", 300)
+            ceiling = _env_int("PYROBLACK_UPLOAD_RATE_CEILING_PREMIUM", 400)
+        else:
+            rate = _env_int("PYROBLACK_UPLOAD_RATE_USER", 32)
+            ceiling = _env_int("PYROBLACK_UPLOAD_RATE_CEILING_USER", 64)
+
+        pacer = self._upload_pacers.get(dc_id)
+        if pacer is None:
+            pacer = AdaptiveBucket(
+                rate=rate,
+                ceiling=max(rate, ceiling),
+                burst=PACER_BURST,
+                step=1.0,
+            )
+            self._upload_pacers[dc_id] = pacer
+        return pacer
+
     async def save_file(
         self: pyrogram.Client,
         path: str | BinaryIO,
@@ -152,6 +210,7 @@ class SaveFile:
                     try:
                         await _send_part(session, data)
                         _acked[0] += 1
+                        self._upload_telemetry["acked_parts"] += 1
                         _pacer.on_success()
                     finally:
                         data = None
@@ -159,11 +218,22 @@ class SaveFile:
 
             async def _send_part(session, data) -> None:
                 for attempt in range(MAX_RETRIES):
+                    # Idempotent parts may be retried on another pooled lane.
+                    # Rotate the primary lane first, then its healthy siblings;
+                    # this avoids parking a part behind one restarting socket.
+                    lanes = [session] + [s for s in pool if s is not session]
+                    healthy = [
+                        lane
+                        for lane in lanes
+                        if lane.is_started.is_set() and not lane._closed
+                    ]
+                    lane = (healthy or lanes)[attempt % len(healthy or lanes)]
+
                     try:
                         # MEDIA_WAIT_TIMEOUT gives a loaded lane room to answer;
                         # sleep_threshold=0 surfaces every FloodWait to the
                         # pacer instead of sleeping it away inside invoke.
-                        if not await session.invoke(
+                        if not await lane.invoke(
                             data,
                             timeout=Session.MEDIA_WAIT_TIMEOUT,
                             sleep_threshold=0,
@@ -190,6 +260,7 @@ class SaveFile:
                             if isinstance(e.value, int):
                                 delay = min(e.value, 300)
                             _pacer.on_flood()
+                            self._upload_telemetry["flood_waits"] += 1
                         log.warning(
                             "Retrying upload part (attempt %d/%d): %s",
                             attempt + 1,
@@ -200,11 +271,24 @@ class SaveFile:
 
             async def read_batch():
                 batch_size = min(PART_SIZE * n_workers, MAX_BATCH)
-                return await self.loop.run_in_executor(
+                # Reserve one read-ahead slot per part-sized slice of the
+                # prefetch before the bytes exist. The reservation is released
+                # when the batch is consumed; queued parts keep their own
+                # reservations until acknowledgement, so transient overlap is
+                # deliberately conservative rather than unaccounted memory.
+                reserved_slots = max(1, math.ceil(batch_size / PART_SIZE))
+                for _ in range(reserved_slots):
+                    await budget.acquire()
+
+                data = await self.loop.run_in_executor(
                     self.executor,
                     fp.read,
                     batch_size,
                 )
+                used_slots = math.ceil(len(data) / PART_SIZE) if data else 0
+                for _ in range(reserved_slots - used_slots):
+                    budget.release()
+                return data, used_slots
 
             part_size = PART_SIZE
 
@@ -243,6 +327,13 @@ class SaveFile:
                 )
 
             file_total_parts = math.ceil(file_size / part_size)
+            if file_part < 0 or file_part >= file_total_parts:
+                msg = (
+                    f"file_part must be in range 0..{file_total_parts - 1}, "
+                    f"got {file_part}"
+                )
+                raise ValueError(msg)
+
             is_big = file_size > 10 * 1024 * 1024
 
             # Account-scaled pool sizing (wzgram): a session is a TCP
@@ -252,19 +343,16 @@ class SaveFile:
             # cost more throughput than the pacer does.
             pool_cap = max(1, math.ceil((file_total_parts - file_part) / 2))
             if is_bot:
-                rate_limit = _env_int("PYROBLACK_UPLOAD_RATE_BOT", 32)
                 pool_size = min(
                     _env_int("PYROBLACK_UPLOAD_POOL_BOT", 8), POOL_SIZE, pool_cap
                 )
             elif is_premium:
-                rate_limit = _env_int("PYROBLACK_UPLOAD_RATE_PREMIUM", 300)
                 pool_size = min(
                     _env_int("PYROBLACK_UPLOAD_POOL_PREMIUM", 14),
                     POOL_SIZE,
                     pool_cap,
                 )
             else:
-                rate_limit = _env_int("PYROBLACK_UPLOAD_RATE_USER", 32)
                 pool_size = min(
                     _env_int("PYROBLACK_UPLOAD_POOL_USER", 12), POOL_SIZE, pool_cap
                 )
@@ -303,13 +391,14 @@ class SaveFile:
                 raise
 
             next_batch_task = None
-            _pacer = AdaptiveBucket(
-                rate=rate_limit,
-                ceiling=max(rate_limit, 300),
-                burst=PACER_BURST,
-                step=1.0,
+            _pacer = self._get_upload_pacer(
+                dc_id,
+                is_bot=is_bot,
+                is_premium=is_premium,
             )
-            _paced = is_bot or not is_premium
+            # Every account type is admitted through the shared bucket. Premium
+            # gets a higher configured rate/ceiling, not an unpaced bypass.
+            _paced = True
             _stalled_since = 0.0
             _last_reported = -1
 
@@ -343,7 +432,7 @@ class SaveFile:
                 next_batch_task = self.loop.create_task(read_batch())
 
                 while True:
-                    batch = await next_batch_task
+                    batch, batch_slots = await next_batch_task
                     next_batch_task = self.loop.create_task(read_batch())
 
                     if not batch:
@@ -387,6 +476,7 @@ class SaveFile:
                         while True:
                             try:
                                 await asyncio.wait_for(queue.put(rpc), timeout=30)
+                                self._upload_telemetry["queued_parts"] += 1
                                 _stalled_since = 0.0
                                 break
                             except asyncio.TimeoutError:
@@ -394,18 +484,31 @@ class SaveFile:
                                 _now = time.monotonic()
                                 if _stalled_since == 0.0:
                                     _stalled_since = _now
+                                    self._upload_telemetry["queue_full_events"] += 1
                                     log.warning(
                                         "Upload queue full: workers throttled (flood/connection churn), "
                                         "waiting up to %ss",
                                         STALL_TIMEOUT,
                                     )
-                                elif _now - _stalled_since > STALL_TIMEOUT:
-                                    msg = (
-                                        "Upload stalled: no part completed for "
-                                        f"{STALL_TIMEOUT}s while workers are alive "
-                                        "(flood or network throttling)"
-                                    )
-                                    raise TimeoutError(msg)
+                                else:
+                                    # A server-directed FloodWait cooldown is
+                                    # legitimate waiting, not a stuck worker.
+                                    # Start the stall clock only after that
+                                    # cooldown ends, while keeping a broad
+                                    # absolute cap for pathological repeats.
+                                    cooldown_end = _pacer.last_flood_at + 300
+                                    stall_base = max(_stalled_since, cooldown_end)
+                                    absolute = _now - _stalled_since
+                                    if (
+                                        _now - stall_base > STALL_TIMEOUT
+                                        or absolute > STALL_TIMEOUT * 4
+                                    ):
+                                        msg = (
+                                            "Upload stalled: no part completed for "
+                                            f"{STALL_TIMEOUT}s outside flood cooldown "
+                                            "(workers alive but not draining)"
+                                        )
+                                        raise TimeoutError(msg)
                                 await asyncio.sleep(1)
 
                         if is_missing_part:
@@ -431,6 +534,8 @@ class SaveFile:
                         # is how "100 MB/s, 0 parts delivered" happens.
                         await _report(_acked[0])
 
+                    for _ in range(batch_slots):
+                        budget.release()
                     batch = None
 
             except StopTransmission:
@@ -468,12 +573,16 @@ class SaveFile:
 
                 # Drain workers so they finish queued parts, but DO NOT stop the
                 # sessions — they live in the persistent pool for reuse.
-                await _stop_workers(queue, workers)
-                budget.release_all()
-                await pool_lease.aclose()
+                try:
+                    await _stop_workers(
+                        queue, workers, drain=sys.exc_info()[0] is None
+                    )
+                finally:
+                    budget.release_all()
+                    await pool_lease.aclose()
 
-                if isinstance(path, (str, os.PathLike)):
-                    fp.close()
+                    if isinstance(path, (str, os.PathLike)):
+                        fp.close()
 
     async def preload(self, fp, part_size):
         """Pre-read up to *part_size* bytes from *fp* off the event loop.

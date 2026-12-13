@@ -315,6 +315,10 @@ class AdaptiveBucket(TokenBucket):
             self._last_up = now
             self.rate = max(self.rate * self._backoff, self._floor)
 
+    @property
+    def last_flood_at(self) -> float:
+        return self._last_down
+
 
 class ReadAhead:
     """Borrows read-ahead slots from a client-wide budget and always gives them back.

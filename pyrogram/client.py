@@ -483,6 +483,16 @@ class Client(Methods):
 
         self.save_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
         self.get_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
+        # One adaptive admission bucket per DC for the whole account. Concurrent
+        # uploads must collectively respect Telegram pressure instead of each
+        # running an independent pacer.
+        self._upload_pacers = {}
+        self._upload_telemetry = {
+            "queued_parts": 0,
+            "acked_parts": 0,
+            "flood_waits": 0,
+            "queue_full_events": 0,
+        }
 
         self.is_connected = None
         self.is_initialized = None
@@ -594,6 +604,25 @@ class Client(Methods):
         # Shared per-loop budget bounding queued-but-unsent upload parts across
         # every client on the loop (wzgram parity).
         return transfer_budget(self.MAX_READ_AHEAD_CHUNKS)
+
+    @property
+    def upload_stats(self) -> dict:
+        """Process-local upload queue, acknowledgement and flood telemetry."""
+        return {
+            **self._upload_telemetry,
+            "transmission_permits_in_use": (
+                self.max_concurrent_transmissions
+                - self.save_file_semaphore._value
+            ),
+            "dc_pacers": {
+                dc_id: {
+                    "rate": pacer.rate,
+                    "ceiling": pacer._ceiling,
+                    "last_flood_at": pacer.last_flood_at,
+                }
+                for dc_id, pacer in self._upload_pacers.items()
+            },
+        }
 
     async def media_pool_reaper(self) -> None:
         """Close media sessions that have gone idle since their transfer ended."""
