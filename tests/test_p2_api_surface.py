@@ -52,3 +52,11 @@ def test_remaining_high_demand_convenience_surface():
     assert callable(Client.get_user_personal_chat_messages_count)
     assert callable(Client.pin_forum_topic)
     assert callable(Client.unpin_forum_topic)
+
+
+
+def test_poll_stats_surface():
+    import pyrogram
+
+    assert hasattr(pyrogram.Client, "get_poll_stats")
+    assert hasattr(pyrogram.types, "PollStats")
