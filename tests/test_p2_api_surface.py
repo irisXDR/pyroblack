@@ -45,3 +45,10 @@ def test_input_sticker_and_format_are_public():
 
 def test_poll_results_surface_is_exposed():
     assert callable(Client.get_poll_results)
+
+
+def test_remaining_high_demand_convenience_surface():
+    assert callable(Client.get_chat_administrators)
+    assert callable(Client.get_user_personal_chat_messages_count)
+    assert callable(Client.pin_forum_topic)
+    assert callable(Client.unpin_forum_topic)

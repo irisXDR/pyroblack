@@ -48,6 +48,7 @@ from .edit_folder_invite_link import EditFolderInviteLink
 from .edit_general_topic import EditGeneralTopic
 from .export_folder_link import ExportFolderLink
 from .get_chat import GetChat
+from .get_chat_administrators import GetChatAdministrators
 from .get_chat_audios import GetChatAudios
 from .get_chat_audios_count import GetChatAudiosCount
 from .get_chat_event_log import GetChatEventLog
@@ -134,6 +135,7 @@ class Chats(
     EditGeneralTopic,
     ExportFolderLink,
     GetChat,
+    GetChatAdministrators,
     GetChatEventLog,
     GetChatMember,
     GetChatMembers,
