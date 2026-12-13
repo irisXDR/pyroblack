@@ -51,6 +51,10 @@ from pyrogram.errors import (
     BadRequest,
     CDNFileHashMismatch,
     ChannelInvalid,
+    DownloadWorkerError,
+    FileReferenceRefreshError,
+    FloodExhaustedError,
+    PartialDownloadError,
     ChannelPrivate,
     FloodPremiumWait,
     FloodWait,
@@ -500,6 +504,13 @@ class Client(Methods):
         self._cdn_auth_key_locks = {}
         self._file_reference_refreshers = {}
         self._file_reference_locks = {}
+        self._download_telemetry = {
+            "fetched_chunks": 0,
+            "yielded_chunks": 0,
+            "flood_waits": 0,
+            "file_reference_refreshes": 0,
+            "worker_failures": 0,
+        }
 
         self.is_connected = None
         self.is_initialized = None
@@ -658,6 +669,30 @@ class Client(Methods):
             return option.ip_address, option.port
 
         return DataCenter(dc_id, test_mode, ipv6, media)
+
+    @property
+    def download_stats(self) -> dict:
+        """Process-local download queue, worker, memory and flood telemetry."""
+        budget = get_download_budget()
+        read_ahead = self.read_ahead_slots
+        return {
+            **self._download_telemetry,
+            "transmission_permits_in_use": (
+                self.max_concurrent_transmissions
+                - self.get_file_semaphore._value
+            ),
+            "byte_budget_used": budget.used,
+            "byte_budget_total": budget.total,
+            "readahead_slots_in_use": self.MAX_READ_AHEAD_CHUNKS - read_ahead._value,
+            "dc_gates": {
+                dc_id: {
+                    "slots": gate.slots,
+                    "max_slots": gate.max_slots,
+                    "in_flight": gate.in_flight,
+                }
+                for dc_id, gate in self.__dict__.get("_request_gates", {}).items()
+            },
+        }
 
     @property
     def upload_stats(self) -> dict:
@@ -1491,7 +1526,7 @@ class Client(Methods):
                 downloaded_bytes += len(chunk)
 
             if file_size > 0 and downloaded_bytes != file_size:
-                raise OSError(
+                raise PartialDownloadError(
                     f"download incomplete: got {downloaded_bytes} bytes, "
                     f"expected {file_size}"
                 )
@@ -1687,25 +1722,40 @@ class Client(Methods):
                     return
                 nonlocal _last_progress_time
                 now = time.monotonic()
-                if now - _last_progress_time < 0.1:
+                is_final = bool(total_size) and sent >= total_size
+                if not is_final and now - _last_progress_time < 0.1:
                     return
                 _last_progress_time = now
 
                 async def report() -> None:
                     try:
+                        metadata = {
+                            "transfer_type": "download",
+                            "bytes_transferred": sent,
+                            "total_size": total_size,
+                            "chunk_size": chunk_size,
+                            "dc_id": dc_id,
+                            "telemetry": dict(self._download_telemetry),
+                        }
+                        args = (
+                            (sent, total_size, metadata, *progress_args)
+                            if getattr(progress, "wants_transfer_metadata", False)
+                            else (sent, total_size, *progress_args)
+                        )
                         if inspect.iscoroutinefunction(progress):
-                            await progress(sent, total_size, *progress_args)
+                            await progress(*args)
                         else:
                             await self.loop.run_in_executor(
                                 self.executor,
-                                functools.partial(
-                                    progress, sent, total_size, *progress_args
-                                ),
+                                functools.partial(progress, *args),
                             )
                     except Exception as e:
                         log.warning("Download progress callback error: %s", e)
 
-                utils.run_in_background(report(), self.loop)
+                if is_final:
+                    await report()
+                else:
+                    utils.run_in_background(report(), self.loop)
 
             # In-flight accounting: every GetFile response materializes a
             # full chunk in RAM, so reservations (chunk_size each) are taken
@@ -1789,7 +1839,10 @@ class Client(Methods):
                     if not await self._refresh_file_reference(
                         file_id, stale_reference
                     ):
-                        raise
+                        raise FileReferenceRefreshError(
+                            "file reference expired and no source-message refresh context succeeded"
+                        ) from None
+                    self._download_telemetry["file_reference_refreshes"] += 1
                     location = self._file_location(file_id)
                     r = await session.invoke(
                         raw.functions.upload.GetFile(
@@ -1802,6 +1855,8 @@ class Client(Methods):
 
                 if isinstance(r, raw.types.upload.File):
                     first_chunk = r.bytes
+                    self._download_telemetry["fetched_chunks"] += 1
+                    self._download_telemetry["yielded_chunks"] += 1
                     yield first_chunk
                     await _rel(chunk_size)
                     current += 1
@@ -1839,6 +1894,8 @@ class Client(Methods):
                             chunk = r.bytes
                             if not chunk:
                                 return
+                            self._download_telemetry["fetched_chunks"] += 1
+                            self._download_telemetry["yielded_chunks"] += 1
                             yield chunk
                             await _rel(chunk_size)
                             current += 1
@@ -1968,6 +2025,7 @@ class Client(Methods):
                                     except (FloodWait, FloodPremiumWait) as e:
                                         flood = True
                                         flood_error = e
+                                        self._download_telemetry["flood_waits"] += 1
                                     except FileReferenceExpired as e:
                                         reference_error = e
                                     finally:
@@ -1980,14 +2038,22 @@ class Client(Methods):
                                         refreshed = await lane_client._refresh_file_reference(
                                             lane_fid, request_reference
                                         )
+                                        if refreshed:
+                                            self._download_telemetry[
+                                                "file_reference_refreshes"
+                                            ] += 1
                                         if not refreshed or attempt == 4:
-                                            raise reference_error
+                                            raise FileReferenceRefreshError(
+                                                f"file reference expired for download lane at offset {off}"
+                                            ) from reference_error
                                         lane_location = lane_client._file_location(lane_fid)
                                         continue
 
                                     if flood_error is not None:
                                         if attempt == 4:
-                                            raise flood_error
+                                            raise FloodExhaustedError(
+                                                f"GetFile remained flood-limited after 5 attempts at offset {off}"
+                                            ) from flood_error
 
                                         wait = min(flood_error.value, 300)
                                         log.warning(
@@ -2009,6 +2075,7 @@ class Client(Methods):
                                 await _release_reservations()
                                 raise
 
+                            self._download_telemetry["fetched_chunks"] += 1
                             received[off] = (chunk_data, budgeted, slotted)
                             data_ready.set()
 
@@ -2032,9 +2099,12 @@ class Client(Methods):
                                         if exc and not isinstance(
                                             exc, asyncio.CancelledError
                                         ):
-                                            raise exc
+                                            self._download_telemetry["worker_failures"] += 1
+                                            raise DownloadWorkerError(
+                                                f"parallel download worker failed terminally: {exc}"
+                                            ) from exc
                                 if all(t.done() for t in tasks):
-                                    raise OSError(
+                                    raise DownloadWorkerError(
                                         "download workers stopped before "
                                         f"offset {offset_bytes} was delivered"
                                     )
@@ -2046,6 +2116,7 @@ class Client(Methods):
                                 await _rel(chunk_size)
                             if slotted:
                                 buffer_slots.release()
+                            self._download_telemetry["yielded_chunks"] += 1
                             yield chunk
                             current += 1
                             offset_bytes += chunk_size
@@ -2148,6 +2219,8 @@ class Client(Methods):
                                 _check_all_hashes,
                             )
 
+                            self._download_telemetry["fetched_chunks"] += 1
+                            self._download_telemetry["yielded_chunks"] += 1
                             yield decrypted_chunk
                             await _rel(chunk_size)
 

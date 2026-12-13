@@ -135,3 +135,27 @@ async def test_upload_prefetch_memory_is_accounted_and_released(monkeypatch, tmp
     assert result.parts == 3
     assert client.read_ahead_slots._value == initial_slots
     client.executor.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_upload_progress_can_opt_in_to_structured_metadata(monkeypatch, tmp_path):
+    client = make_client("upload_progress_meta")
+    session = FakeUploadSession()
+    install_fake_pool(monkeypatch, client, [session])
+    path = tmp_path / "upload.bin"
+    path.write_bytes(b"x" * (512 * 1024 + 10))
+    reports = []
+
+    async def progress(current, total, metadata):
+        reports.append((current, total, metadata))
+
+    progress.wants_transfer_metadata = True
+    result = await client.save_file(path, progress=progress)
+
+    assert result.parts == 2
+    assert reports
+    final = reports[-1][2]
+    assert final["transfer_type"] == "upload"
+    assert final["total_parts"] == 2
+    assert final["telemetry"]["acked_parts"] == 2
+    client.executor.shutdown(wait=False)

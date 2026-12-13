@@ -40,6 +40,7 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None
 
 from pyrogram import raw, utils
+from pyrogram.errors import StorageLockConflictError
 
 from .storage import MISSING as _MISSING, Storage
 
@@ -424,7 +425,7 @@ CREATE TABLE IF NOT EXISTS update_state
                 f"Session file {path} is already in use by another process "
                 f"(lock: {lock_path})"
             )
-            raise RuntimeError(msg) from e
+            raise StorageLockConflictError(msg) from e
 
         self._lock_file = lock_file
 

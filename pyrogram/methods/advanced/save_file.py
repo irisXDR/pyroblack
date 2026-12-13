@@ -37,7 +37,7 @@ from typing import BinaryIO, Callable
 
 import pyrogram
 from pyrogram import StopTransmission, raw
-from pyrogram.errors import Flood, RPCError
+from pyrogram.errors import Flood, FloodExhaustedError, RPCError
 from pyrogram.session import Session
 from pyrogram.streaming import AdaptiveBucket, ReadAhead
 from pyrogram.utils import run_sync
@@ -254,6 +254,10 @@ class SaveFile:
                                 "Upload part failed after %d attempts",
                                 MAX_RETRIES,
                             )
+                            if isinstance(e, Flood):
+                                raise FloodExhaustedError(
+                                    f"upload part remained flood-limited after {MAX_RETRIES} attempts"
+                                ) from e
                             raise
                         delay = min(2**attempt, 30)
                         if isinstance(e, Flood):
@@ -410,12 +414,28 @@ class SaveFile:
 
                 _last_reported = parts
 
-                func = functools.partial(
-                    progress,
-                    min(parts * part_size, file_size),
-                    file_size,
-                    *progress_args,
+                metadata = {
+                    "transfer_type": "upload",
+                    "bytes_transferred": min(parts * part_size, file_size),
+                    "total_size": file_size,
+                    "part_size": part_size,
+                    "parts_acknowledged": parts,
+                    "total_parts": file_total_parts,
+                    "queue_size": queue.qsize(),
+                    "workers": len(workers),
+                    "telemetry": dict(self._upload_telemetry),
+                }
+                args = (
+                    (
+                        min(parts * part_size, file_size),
+                        file_size,
+                        metadata,
+                        *progress_args,
+                    )
+                    if getattr(progress, "wants_transfer_metadata", False)
+                    else (min(parts * part_size, file_size), file_size, *progress_args)
                 )
+                func = functools.partial(progress, *args)
 
                 try:
                     if inspect.iscoroutinefunction(progress):

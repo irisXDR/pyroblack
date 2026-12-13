@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from pyrogram import Client, raw
+from pyrogram.errors import DownloadWorkerError, PartialDownloadError
 from pyrogram.file_id import FileId, FileType
 
 CHUNK = 1024 * 1024
@@ -54,8 +55,10 @@ async def test_parallel_worker_failure_raises_instead_of_deadlocking(monkeypatch
         ):
             pass
 
-    with pytest.raises(OSError, match="injected worker failure"):
+    with pytest.raises(DownloadWorkerError, match="injected worker failure"):
         await asyncio.wait_for(collect(), timeout=5)
+
+    assert client.download_stats["worker_failures"] == 1
 
     client.executor.shutdown(wait=False)
 
@@ -65,7 +68,7 @@ async def test_handle_download_does_not_promote_incomplete_file(monkeypatch, tmp
     session = FakeMediaSession(fail_offsets={CHUNK})
     client = make_client(monkeypatch, session)
 
-    with pytest.raises(OSError):
+    with pytest.raises(DownloadWorkerError):
         await client.handle_download(
             (make_file_id(), tmp_path, "partial.bin", False, FILE_SIZE, None, ())
         )
@@ -86,6 +89,10 @@ async def test_handle_download_accepts_exact_file(monkeypatch, tmp_path):
 
     assert result == str(tmp_path / "exact.bin")
     assert (tmp_path / "exact.bin").stat().st_size == FILE_SIZE
+    stats = client.download_stats
+    assert stats["fetched_chunks"] == 3
+    assert stats["yielded_chunks"] == 3
+    assert stats["byte_budget_total"] == 0
     client.executor.shutdown(wait=False)
 
 
@@ -164,4 +171,44 @@ async def test_parallel_download_close_cancels_workers_promptly(monkeypatch):
     await asyncio.sleep(0.05)
 
     await asyncio.wait_for(stream.aclose(), timeout=5)
+    client.executor.shutdown(wait=False)
+
+
+
+@pytest.mark.asyncio
+async def test_handle_download_raises_partial_error_on_short_eof(monkeypatch, tmp_path):
+    session = CountingFakeMediaSession(FILE_SIZE - CHUNK)
+    client = make_client(monkeypatch, session)
+
+    with pytest.raises(PartialDownloadError, match="download incomplete"):
+        await client.handle_download(
+            (make_file_id(), tmp_path, "short.bin", False, FILE_SIZE, None, ())
+        )
+
+    assert not (tmp_path / "short.bin").exists()
+    client.executor.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_download_progress_can_opt_in_to_structured_metadata(monkeypatch):
+    session = FakeMediaSession()
+    client = make_client(monkeypatch, session)
+    reports = []
+
+    async def progress(current, total, metadata):
+        reports.append((current, total, metadata))
+
+    progress.wants_transfer_metadata = True
+
+    async for _ in client.get_file(
+        make_file_id(),
+        file_size=CHUNK,
+        chunk_size=CHUNK,
+        progress=progress,
+    ):
+        pass
+
+    assert reports
+    assert reports[-1][2]["transfer_type"] == "download"
+    assert reports[-1][2]["chunk_size"] == CHUNK
     client.executor.shutdown(wait=False)

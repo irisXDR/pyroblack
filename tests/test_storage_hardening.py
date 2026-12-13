@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrogram.errors import StorageLockConflictError
 from pyrogram.storage.sqlite_storage import SQLiteStorage
 
 
@@ -12,7 +13,7 @@ async def test_file_session_has_fail_fast_cross_process_lock(tmp_path):
     await first.open()
 
     second = SQLiteStorage("locked", workdir=tmp_path)
-    with pytest.raises(RuntimeError, match="already in use"):
+    with pytest.raises(StorageLockConflictError, match="already in use"):
         await second.open()
 
     await first.close()
