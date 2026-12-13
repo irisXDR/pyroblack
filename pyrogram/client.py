@@ -65,6 +65,7 @@ from pyrogram.errors import (
     VolumeLocNotFound,
 )
 from pyrogram.handlers.handler import Handler
+from pyrogram.media_pool import MediaPoolLease
 from pyrogram.methods import Methods
 from pyrogram.session import Auth, Session
 from pyrogram.storage import SQLiteStorage, Storage
