@@ -505,6 +505,7 @@ class Client(Methods):
             "queued_parts": 0,
             "acked_parts": 0,
             "flood_waits": 0,
+            "flood_wait_seconds": 0,
             "queue_full_events": 0,
         }
         self._dc_options = []
@@ -517,6 +518,7 @@ class Client(Methods):
             "fetched_chunks": 0,
             "yielded_chunks": 0,
             "flood_waits": 0,
+            "flood_wait_seconds": 0,
             "file_reference_refreshes": 0,
             "worker_failures": 0,
         }
@@ -2035,6 +2037,8 @@ class Client(Methods):
                                         flood = True
                                         flood_error = e
                                         self._download_telemetry["flood_waits"] += 1
+                                        if isinstance(e.value, (int, float)):
+                                            self._download_telemetry["flood_wait_seconds"] += e.value
                                     except FileReferenceExpired as e:
                                         reference_error = e
                                     finally:

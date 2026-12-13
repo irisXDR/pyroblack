@@ -265,6 +265,8 @@ class SaveFile:
                                 delay = min(e.value, 300)
                             _pacer.on_flood()
                             self._upload_telemetry["flood_waits"] += 1
+                            if isinstance(e.value, (int, float)):
+                                self._upload_telemetry["flood_wait_seconds"] += e.value
                         log.warning(
                             "Retrying upload part (attempt %d/%d): %s",
                             attempt + 1,
