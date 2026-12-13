@@ -140,8 +140,9 @@ class Client(Methods):
             E.g.: *dict(scheme="socks5", hostname="11.22.33.44", port=1234, username="user", password="pass")*.
             The *username* and *password* can be omitted if the proxy doesn't require authorization.
             Classic MTProxy is supported with *dict(scheme="mtproxy", hostname="11.22.33.44", port=443, secret="...")*;
-            secrets are accepted as hex/base64 and are never included in connection log lines. ``dd``/``ee``
-            padded and fake-TLS secrets are rejected explicitly until those carrier modes are enabled.
+            secrets are accepted as hex/base64 and are never included in connection log lines. Plain and
+            ``dd`` random-padding secrets are supported; ``ee`` fake-TLS secrets are rejected explicitly
+            until that carrier mode is enabled.
 
         test_mode (``bool``, *optional*):
             Enable or disable login to the test servers.

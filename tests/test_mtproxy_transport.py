@@ -7,6 +7,9 @@ from pyrogram.connection.transport.tcp.tcp_mtproxy_abridged import (
     TCPMTProxyAbridged,
     decode_mtproxy_secret,
 )
+from pyrogram.connection.transport.tcp.tcp_mtproxy_padded_intermediate import (
+    TCPMTProxyPaddedIntermediate,
+)
 
 
 def test_mtproxy_secret_accepts_hex_and_base64url():
@@ -16,10 +19,18 @@ def test_mtproxy_secret_accepts_hex_and_base64url():
     assert decode_mtproxy_secret(encoded) == secret
 
 
-def test_mtproxy_secret_rejects_marked_or_invalid_secrets():
-    with pytest.raises(ValueError, match="padded/fake-TLS"):
-        decode_mtproxy_secret(("dd" + "00" * 16))
-    with pytest.raises(ValueError, match="16 bytes"):
+def test_mtproxy_secret_validation_modes():
+    padded = decode_mtproxy_secret("dd" + "00" * 16)
+    assert len(padded) == 17
+    assert padded[:1] == b"\xdd"
+
+    # A 16-byte key that happens to start with dd is still a plain key.
+    plain = decode_mtproxy_secret("dd" + "00" * 15)
+    assert len(plain) == 16
+
+    with pytest.raises(ValueError, match="fake-TLS"):
+        decode_mtproxy_secret("ee" + "00" * 16 + "example.com".encode().hex())
+    with pytest.raises(ValueError, match="must decode"):
         decode_mtproxy_secret("00" * 8)
     with pytest.raises(ValueError, match="hex, base64url"):
         decode_mtproxy_secret("not-a-secret!")
@@ -47,3 +58,15 @@ def test_mtproxy_log_safe_shape_does_not_require_secret_in_repr():
     assert protocol.proxy["hostname"] == "proxy.invalid"
     # The transport never derives its log lines from the secret value.
     assert "secret" not in str(type(protocol).__name__).lower()
+
+
+
+def test_connection_selects_padded_transport_for_dd_secret():
+    proxy = {
+        "scheme": "mtproxy",
+        "hostname": "proxy.invalid",
+        "port": 443,
+        "secret": "dd" + "00" * 16,
+    }
+    connection = Connection(2, False, False, proxy)
+    assert connection.mode is TCPMTProxyPaddedIntermediate

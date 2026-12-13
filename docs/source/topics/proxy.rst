@@ -54,6 +54,6 @@ written to connection logs.
     app = Client("my_account", proxy=proxy)
     app.run()
 
-``dd``/``ee`` prefixed random-padding and fake-TLS MTProxy secrets are currently rejected explicitly rather than being
-silently interpreted as classic secrets. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for
-production configurations.
+Plain 16-byte secrets use abridged obfuscated2 framing. ``dd``-prefixed 17-byte secrets use random-padded intermediate
+framing. ``ee`` fake-TLS secrets are currently rejected explicitly rather than being silently interpreted as classic
+secrets. WEB relay transport is not enabled yet; use SOCKS/HTTP or classic MTProxy for production configurations.

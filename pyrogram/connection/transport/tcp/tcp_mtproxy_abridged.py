@@ -29,9 +29,9 @@ ABRIDGED_OBFUSCATE_TAG = b"\xef\xef\xef\xef"
 def decode_mtproxy_secret(secret: str | bytes) -> bytes:
     """Decode a classic hex/base64 MTProxy secret without logging it.
 
-    ``dd`` (random padding) and ``ee`` (fake-TLS) prefixed secrets are
-    recognised so unsupported modes fail explicitly instead of silently using
-    the wrong key bytes.
+    Plain secrets are exactly 16 bytes. Random-padding secrets carry a ``dd``
+    marker and are 17 bytes. ``ee`` fake-TLS secrets are recognised and fail
+    explicitly until that carrier mode is implemented.
     """
     if isinstance(secret, bytes):
         encoded = secret
@@ -48,18 +48,33 @@ def decode_mtproxy_secret(secret: str | bytes) -> bytes:
             msg = "MTProxy secret must be hex, base64url, or base64"
             raise ValueError(msg) from e
 
-    if decoded[:1] in {b"\xdd", b"\xee"}:
-        msg = "dd/ee MTProxy secrets require padded/fake-TLS transports"
+    if len(decoded) == OBFUSCATED2_SECRET_SIZE:
+        return decoded
+    if (
+        len(decoded) == OBFUSCATED2_SECRET_SIZE + 1
+        and decoded[:1] == b"\xdd"
+    ):
+        return decoded
+    if len(decoded) > OBFUSCATED2_SECRET_SIZE + 1 and decoded[:1] == b"\xee":
+        msg = "ee MTProxy secrets require the fake-TLS transport"
         raise ValueError(msg)
-    if len(decoded) != OBFUSCATED2_SECRET_SIZE:
-        msg = f"MTProxy secret must decode to {OBFUSCATED2_SECRET_SIZE} bytes"
-        raise ValueError(msg)
-    return decoded
+
+    msg = (
+        "MTProxy secret must decode to 16 bytes (plain), 17 with a dd marker, "
+        "or an ee marker followed by a 16-byte key and domain"
+    )
+    raise ValueError(msg)
+
+
+def mtproxy_uses_random_padding(secret: str | bytes) -> bool:
+    decoded = decode_mtproxy_secret(secret)
+    return len(decoded) == OBFUSCATED2_SECRET_SIZE + 1 and decoded[:1] == b"\xdd"
 
 
 class TCPMTProxyAbridged(TCPAbridgedO):
     """Abridged MTProto framing carried by classic obfuscated2 MTProxy."""
 
+    OBFUSCATE_TAG = ABRIDGED_OBFUSCATE_TAG
     RESERVED = TCPAbridgedO.RESERVED + (b"\xdd" * 4, b"\xee" * 4)
 
     def __init__(
@@ -78,6 +93,9 @@ class TCPMTProxyAbridged(TCPAbridgedO):
             raise ValueError(msg)
 
         secret = decode_mtproxy_secret(self.proxy.get("secret", ""))
+        if len(secret) == OBFUSCATED2_SECRET_SIZE + 1:
+            # The dd marker selects padded framing and is not key material.
+            secret = secret[1:]
 
         while True:
             nonce = bytearray(os.urandom(64))
@@ -97,7 +115,7 @@ class TCPMTProxyAbridged(TCPAbridgedO):
         self.encrypt = (encrypt_key, encrypt_iv, bytearray(1))
         self.decrypt = (decrypt_key, decrypt_iv, bytearray(1))
 
-        nonce[56:60] = ABRIDGED_OBFUSCATE_TAG
+        nonce[56:60] = self.OBFUSCATE_TAG
         nonce[60:62] = self.dc_id.to_bytes(2, "little", signed=True)
         # Encrypting the complete nonce both encodes the tag/dc bytes and
         # advances the keystream by the 64-byte header exactly once.

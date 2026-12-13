@@ -145,11 +145,19 @@ class TCP:
             self.socket.setblocking(False)
 
     async def connect(self, address: tuple) -> None:
-        if self.proxy and self.proxy.get("scheme", "").lower() == "mtproxy":
-            proxy_address = (self.proxy.get("hostname"), int(self.proxy.get("port")))
+        using_mtproxy = (
+            self.proxy and self.proxy.get("scheme", "").lower() == "mtproxy"
+        )
+        if using_mtproxy:
+            # Let asyncio/getaddrinfo choose the proxy address family. The
+            # ``ipv6`` setting describes Telegram DC preference, not the
+            # network family of an unrelated proxy hostname.
             try:
-                await asyncio.wait_for(
-                    self.loop.sock_connect(self.socket, proxy_address),
+                self.reader, self.writer = await asyncio.wait_for(
+                    asyncio.open_connection(
+                        self.proxy.get("hostname"),
+                        int(self.proxy.get("port")),
+                    ),
                     TCP.CONNECT_TIMEOUT,
                 )
             except asyncio.TimeoutError:
@@ -171,7 +179,8 @@ class TCP:
                 msg = "Connection timed out"
                 raise TimeoutError(msg)
 
-        self.reader, self.writer = await asyncio.open_connection(sock=self.socket)
+        if not using_mtproxy:
+            self.reader, self.writer = await asyncio.open_connection(sock=self.socket)
 
         self.is_connected = True
 
