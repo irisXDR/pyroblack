@@ -6,7 +6,7 @@ PYRO_SMOKE_API_ID, PYRO_SMOKE_API_HASH, PYRO_SMOKE_BOT_TOKEN and
 PYRO_SMOKE_SESSION_STRING. The test logs in both accounts in memory, uploads a
 64 KiB document to the premium user's Saved Messages, downloads it, compares
 bytes exactly, then deletes the message.
-
+"""
 
 import asyncio
 import hashlib
