@@ -144,13 +144,20 @@ async def run_one(client: Client, size: int, workdir: Path) -> dict:
 
     async def upload_progress(current, total, metadata):
         progress["upload_reports"] += 1
-        progress["last_upload_metadata"] = metadata
+        if current >= progress.get("last_upload_current", -1):
+            progress["last_upload_current"] = current
+            progress["last_upload_metadata"] = metadata
 
     upload_progress.wants_transfer_metadata = True
 
     async def download_progress(current, total, metadata):
+        # Download progress notifications are intentionally non-blocking and
+        # can complete out of order. Keep the highest-offset report as the
+        # final metadata sample instead of letting an older task overwrite it.
         progress["download_reports"] += 1
-        progress["last_download_metadata"] = metadata
+        if current >= progress.get("last_download_current", -1):
+            progress["last_download_current"] = current
+            progress["last_download_metadata"] = metadata
 
     download_progress.wants_transfer_metadata = True
 

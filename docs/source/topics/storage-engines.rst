@@ -46,6 +46,11 @@ Once you successfully log in (either with a user or a bot identity), a session f
 ``my_account.session``. Any subsequent client restart will make pyroblack search for a file named that way and the
 session database will be automatically loaded.
 
+File sessions are protected by a fail-fast POSIX advisory lock (``.session.lock``)
+so two processes cannot write the same database concurrently. On platforms
+without POSIX locking, file-backed sessions fail with a clear error; use memory
+or remote storage there rather than weakening the corruption guarantee.
+
 Memory Storage
 ^^^^^^^^^^^^^^
 

@@ -1,7 +1,7 @@
 {
   "benchmark": "real-telegram-transfer",
   "environment": {
-    "commit": "3dfb594077995dd775473129a0c61c65ef72b9bd",
+    "commit": "00b18be469c969a3c6c9a7cac8bec08fcaf9a62a",
     "python": "3.10.12",
     "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.35",
     "cpu_count": 2,
@@ -18,8 +18,7 @@
     "download_budget_bytes": 0,
     "payload_random_seed": null,
     "payload_note": "repeating 64 MiB os.urandom block; Telegram transfer bytes are incompressible random data",
-    "pid": 25797,
-    "note": "environment metadata reconstructed after benchmark completion; transfer process pid preserved"
+    "pid": 30632
   },
   "sizes_bytes": [
     1610612736,
@@ -29,12 +28,12 @@
     {
       "label": "1.5GiB",
       "bytes": 1610612736,
-      "source_sha256": "8b9107e1c092a0879093b00b06cf140834ab8371c1f6a65370dbb98a5ed228d5",
-      "started_unix": 1797180105.4512508,
+      "source_sha256": "48ed8eaeae1ccd922eabc4498a4cfe1a6383a836f83ede3269805a63b4087b54",
+      "started_unix": 1797183065.8519766,
       "upload": {
-        "seconds": 54.348,
-        "mib_per_second": 28.262,
-        "progress_reports": 2495,
+        "seconds": 47.353,
+        "mib_per_second": 32.437,
+        "progress_reports": 2559,
         "last_metadata": {
           "transfer_type": "upload",
           "bytes_transferred": 1610612736,
@@ -48,49 +47,78 @@
             "queued_parts": 3072,
             "acked_parts": 3072,
             "flood_waits": 0,
-            "queue_full_events": 0
+            "flood_wait_seconds": 0,
+            "queue_full_events": 0,
+            "active_workers": 0
           }
         }
       },
       "download": {
-        "seconds": 173.838,
-        "mib_per_second": 8.836,
-        "progress_reports": 474,
+        "seconds": 107.604,
+        "mib_per_second": 14.275,
+        "progress_reports": 141,
         "last_metadata": {
           "transfer_type": "download",
-          "bytes_transferred": 1609564160,
+          "bytes_transferred": 1594884096,
           "total_size": 1610612736,
           "chunk_size": 1048576,
           "dc_id": 2,
           "telemetry": {
             "fetched_chunks": 1536,
             "yielded_chunks": 1536,
-            "flood_waits": 14,
+            "flood_waits": 60,
+            "flood_wait_seconds": 84,
+            "active_workers": 0,
             "file_reference_refreshes": 0,
             "worker_failures": 0
           }
         },
-        "sha256": "8b9107e1c092a0879093b00b06cf140834ab8371c1f6a65370dbb98a5ed228d5",
+        "sha256": "48ed8eaeae1ccd922eabc4498a4cfe1a6383a836f83ede3269805a63b4087b54",
         "exact_match": true
       },
       "ok": true,
       "telegram_message_deleted": true,
       "memory": {
-        "maxrss_before_kib": 138144,
-        "maxrss_after_kib": 192880
+        "maxrss_before_kib": 138260,
+        "maxrss_after_kib": 190004
       },
       "download_stats_delta": {
         "fetched_chunks": 1536,
         "yielded_chunks": 1536,
-        "flood_waits": 14,
+        "flood_waits": 60,
+        "flood_wait_seconds": 84,
         "file_reference_refreshes": 0,
-        "worker_failures": 0,
-        "flood_wait_seconds": 22
+        "worker_failures": 0
+      },
+      "upload_stats_delta": {
+        "queued_parts": 3072,
+        "acked_parts": 3072,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0
+      },
+      "upload_stats_after": {
+        "queued_parts": 3072,
+        "acked_parts": 3072,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0,
+        "active_workers": 0,
+        "transmission_permits_in_use": 0,
+        "dc_pacers": {
+          "2": {
+            "rate": 343.0,
+            "ceiling": 400,
+            "last_flood_at": 0.0
+          }
+        }
       },
       "download_stats_after": {
         "fetched_chunks": 1536,
         "yielded_chunks": 1536,
-        "flood_waits": 14,
+        "flood_waits": 60,
+        "flood_wait_seconds": 84,
+        "active_workers": 0,
         "file_reference_refreshes": 0,
         "worker_failures": 0,
         "transmission_permits_in_use": 0,
@@ -99,30 +127,24 @@
         "readahead_slots_in_use": 0,
         "dc_gates": {
           "2": {
-            "slots": 6,
+            "slots": 8,
             "max_slots": 8,
-            "in_flight": 0
+            "in_flight": 0,
+            "flood_cooldown_seconds": 5.206386292999014
           }
         }
       },
-      "finished_unix": 1797180338.4840107,
-      "upload_stats_delta": {
-        "queued_parts": 3072,
-        "acked_parts": 3072,
-        "flood_waits": 0,
-        "flood_wait_seconds": 0,
-        "queue_full_events": 0
-      }
+      "finished_unix": 1797183225.5947564
     },
     {
       "label": "3.0GiB",
       "bytes": 3221225472,
-      "source_sha256": "77cfda7d2016d5f2ba9f529c7182c42a47daf850d6110704df4a839d787deef3",
-      "started_unix": 1797180349.9038606,
+      "source_sha256": "078bf0b19f3c1a86385746138aef3f50a6fc41324514bee38b089fa7763e6ca8",
+      "started_unix": 1797183237.69854,
       "upload": {
-        "seconds": 93.637,
-        "mib_per_second": 32.807,
-        "progress_reports": 5192,
+        "seconds": 95.934,
+        "mib_per_second": 32.022,
+        "progress_reports": 5236,
         "last_metadata": {
           "transfer_type": "upload",
           "bytes_transferred": 3221225472,
@@ -136,49 +158,78 @@
             "queued_parts": 9216,
             "acked_parts": 9216,
             "flood_waits": 0,
-            "queue_full_events": 0
+            "flood_wait_seconds": 0,
+            "queue_full_events": 0,
+            "active_workers": 0
           }
         }
       },
       "download": {
-        "seconds": 325.38,
-        "mib_per_second": 9.441,
-        "progress_reports": 944,
+        "seconds": 234.441,
+        "mib_per_second": 13.104,
+        "progress_reports": 374,
         "last_metadata": {
           "transfer_type": "download",
-          "bytes_transferred": 3221225472,
+          "bytes_transferred": 3213885440,
           "total_size": 3221225472,
           "chunk_size": 1048576,
           "dc_id": 2,
           "telemetry": {
             "fetched_chunks": 4608,
             "yielded_chunks": 4608,
-            "flood_waits": 35,
+            "flood_waits": 259,
+            "flood_wait_seconds": 353,
+            "active_workers": 0,
             "file_reference_refreshes": 0,
             "worker_failures": 0
           }
         },
-        "sha256": "77cfda7d2016d5f2ba9f529c7182c42a47daf850d6110704df4a839d787deef3",
+        "sha256": "078bf0b19f3c1a86385746138aef3f50a6fc41324514bee38b089fa7763e6ca8",
         "exact_match": true
       },
       "ok": true,
       "telegram_message_deleted": true,
       "memory": {
-        "maxrss_before_kib": 227696,
-        "maxrss_after_kib": 227696
+        "maxrss_before_kib": 216788,
+        "maxrss_after_kib": 216788
       },
       "download_stats_delta": {
         "fetched_chunks": 3072,
         "yielded_chunks": 3072,
-        "flood_waits": 21,
+        "flood_waits": 199,
+        "flood_wait_seconds": 269,
         "file_reference_refreshes": 0,
-        "worker_failures": 0,
-        "flood_wait_seconds": 36
+        "worker_failures": 0
+      },
+      "upload_stats_delta": {
+        "queued_parts": 6144,
+        "acked_parts": 6144,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0
+      },
+      "upload_stats_after": {
+        "queued_parts": 9216,
+        "acked_parts": 9216,
+        "flood_waits": 0,
+        "flood_wait_seconds": 0,
+        "queue_full_events": 0,
+        "active_workers": 0,
+        "transmission_permits_in_use": 0,
+        "dc_pacers": {
+          "2": {
+            "rate": 400,
+            "ceiling": 400,
+            "last_flood_at": 0.0
+          }
+        }
       },
       "download_stats_after": {
         "fetched_chunks": 4608,
         "yielded_chunks": 4608,
-        "flood_waits": 35,
+        "flood_waits": 259,
+        "flood_wait_seconds": 353,
+        "active_workers": 0,
         "file_reference_refreshes": 0,
         "worker_failures": 0,
         "transmission_permits_in_use": 0,
@@ -187,20 +238,14 @@
         "readahead_slots_in_use": 0,
         "dc_gates": {
           "2": {
-            "slots": 5,
+            "slots": 8,
             "max_slots": 8,
-            "in_flight": 0
+            "in_flight": 0,
+            "flood_cooldown_seconds": 1.0146843200000148
           }
         }
       },
-      "finished_unix": 1797180778.9193895,
-      "upload_stats_delta": {
-        "queued_parts": 6144,
-        "acked_parts": 6144,
-        "flood_waits": 0,
-        "flood_wait_seconds": 0,
-        "queue_full_events": 0
-      }
+      "finished_unix": 1797183577.0547895
     }
   ],
   "account": {
