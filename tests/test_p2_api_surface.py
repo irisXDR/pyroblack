@@ -60,3 +60,19 @@ def test_poll_stats_surface():
 
     assert hasattr(pyrogram.Client, "get_poll_stats")
     assert hasattr(pyrogram.types, "PollStats")
+
+
+
+def test_forum_management_surface():
+    import pyrogram
+
+    for name in (
+        "close_general_forum_topic",
+        "reopen_general_forum_topic",
+        "hide_general_forum_topic",
+        "unhide_general_forum_topic",
+        "edit_general_forum_topic",
+        "toggle_slow_mode",
+        "toggle_forum",
+    ):
+        assert hasattr(pyrogram.Client, name), name

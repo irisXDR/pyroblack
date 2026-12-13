@@ -1,3 +1,10 @@
+from .close_general_forum_topic import CloseGeneralForumTopic
+from .reopen_general_forum_topic import ReopenGeneralForumTopic
+from .hide_general_forum_topic import HideGeneralForumTopic
+from .unhide_general_forum_topic import UnhideGeneralForumTopic
+from .edit_general_forum_topic import EditGeneralForumTopic
+from .toggle_slow_mode import ToggleSlowMode
+from .toggle_forum import ToggleForum
 #  Pyroblack - Telegram MTProto API Client Library for Python
 #  Copyright (C) 2017-2024 Dan <https://github.com/delivrance>
 #  Copyright (C) 2024-present eyMarv <https://github.com/eyMarv>
@@ -119,6 +126,13 @@ from .update_folder import UpdateFolder
 
 
 class Chats(
+    CloseGeneralForumTopic,
+    ReopenGeneralForumTopic,
+    HideGeneralForumTopic,
+    UnhideGeneralForumTopic,
+    EditGeneralForumTopic,
+    ToggleSlowMode,
+    ToggleForum,
     AddChatMembers,
     ArchiveChats,
     BanChatMember,
