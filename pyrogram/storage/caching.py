@@ -62,7 +62,7 @@ class PeerRowCache:
     def __init__(self, size: int = PEER_CACHE_SIZE, write_ttl: float = PEER_WRITE_TTL):
         self.size = size
         self.write_ttl = write_ttl
-        self._rows: "OrderedDict[int, Tuple[Tuple[int, int, str], Optional[str], Optional[float]]]" = OrderedDict()
+        self._rows: "OrderedDict[int, Tuple[Tuple[int, int, str], Optional[str], Optional[float], list]]" = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._rows)
