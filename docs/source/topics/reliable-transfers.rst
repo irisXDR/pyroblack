@@ -98,6 +98,22 @@ promoted to final filenames.
                 pass
             return None
 
+Transfer and update ownership types
+-----------------------------------
+
+Large transfers and recovery state are explicit objects rather than anonymous
+closures. ``pyrogram.transfers.UploadTransfer`` owns upload file reading, part
+scheduling, worker shutdown, pacing and memory accounting;
+``pyrogram.transfers.DownloadTransfer`` owns offset scheduling, lane workers,
+ordered delivery, file-reference refresh and cancellation cleanup.
+``pyrogram.media_pool.MediaPoolLease`` owns a transfer's demand on the
+persistent media-session pool. ``pyrogram.tasks.BackgroundTasks`` keeps strong
+references to detached tasks and consumes exceptions.
+``pyrogram.update_state.UpdateStateMachine`` owns pts/qts/date/seq high-water
+marks, accept-before-commit persistence, and too-long recovery. These types are
+primarily internal seams for invariant testing and maintenance; application
+code should continue using the stable ``Client`` APIs.
+
 Progress metadata
 -----------------
 
