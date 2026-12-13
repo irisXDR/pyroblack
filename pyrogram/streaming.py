@@ -178,7 +178,12 @@ class RequestGate:
                     self._clamp_until = now + self._cooldown_s
                 self._successes = 0
             elif pressure:
-                self.slots = max(1, self.slots - 1)
+                # A slow fixed-size media chunk is not a reliable congestion
+                # signal: once throughput falls enough for the request to cross
+                # the latency threshold, reducing concurrency lowers aggregate
+                # throughput again and creates a positive-feedback collapse.
+                # Treat latency only as a reason not to grow immediately. Real
+                # Telegram pressure is signalled explicitly through FloodWait.
                 self._successes = 0
                 self._clamp_until = now + self._cooldown_s / 3
             else:

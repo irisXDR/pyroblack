@@ -15,3 +15,14 @@ async def test_request_gate_coalesces_concurrent_flood_episode():
 
     assert first_slots == 4
     assert gate.slots == 4
+
+
+@pytest.mark.asyncio
+async def test_request_gate_latency_pressure_does_not_collapse_parallelism():
+    gate = RequestGate(8, cooldown_s=30)
+
+    for _ in range(7):
+        await gate.acquire()
+        await gate.release(pressure=True)
+
+    assert gate.slots == 8

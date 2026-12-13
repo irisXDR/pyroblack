@@ -205,13 +205,16 @@ Adaptive download concurrency
 -----------------------------
 
 Parallel downloads are deliberately congestion-aware. ``DOWNLOAD_POOL_SIZE``
-defaults to 8 and may be overridden with ``PYROBLACK_DOWNLOAD_POOL_SIZE``.
-The per-datacenter request gate starts conservatively, increases only after
-consecutive clean responses, reduces concurrency on FloodWait or sustained
-request pressure, and treats simultaneous FloodWait reports from parallel
-workers as one congestion episode rather than compounding the reduction.
-This keeps the client responsive to Telegram backpressure instead of turning
-large transfers into flood/retry feedback loops.
+defaults to the conservative bound of 8 and may be overridden with
+``PYROBLACK_DOWNLOAD_POOL_SIZE``. The per-datacenter request gate reduces
+concurrency on FloodWait, treats simultaneous FloodWait reports from parallel
+workers as one congestion episode rather than compounding the reduction, and
+increases again only after consecutive clean responses. Slow fixed-size chunk
+requests suppress regrowth briefly but do not reduce parallelism by themselves:
+their duration is throughput-dependent, so treating it as a standalone
+congestion signal can collapse aggregate throughput instead of relieving it.
+This keeps the client responsive to explicit Telegram backpressure instead of
+turning large transfers into flood/retry feedback loops.
 
 
 Real Telegram transfer benchmark
