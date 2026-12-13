@@ -82,9 +82,11 @@ packages = ["pyrogram"]
 dev = [
     "keyring<=25.1.0",
     "hatch<=1.7.0",
-    "pytest<=7.4.3",
-    "pytest-asyncio<=0.21.1",
-    "pytest-cov<=4.1.0",
+    "pytest>=7.4.3",
+    "pytest-asyncio>=0.21.1",
+    "pytest-cov>=4.1.0",
+    "fakeredis>=2.20.0",
+    "mongomock-motor>=0.0.1",
     "twine<=4.0.2"
 ]
 
