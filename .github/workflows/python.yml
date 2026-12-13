@@ -9,7 +9,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,11 @@ jobs:
         run: |
           make venv
           make api
+
+      - name: Verify generated API is reproducible
+        run: |
+          make api
+          test -z "$(git status --porcelain -- pyrogram/raw pyrogram/errors/exceptions)"
 
       - name: Run tests
         run: |
