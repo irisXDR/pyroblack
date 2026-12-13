@@ -54,6 +54,7 @@ from pyrogram.errors import (
     ChannelPrivate,
     FloodPremiumWait,
     FloodWait,
+    FileReferenceExpired,
     PersistentTimestampInvalid,
     PersistentTimestampOutdated,
     SessionPasswordNeeded,
@@ -495,6 +496,10 @@ class Client(Methods):
         }
         self._dc_options = []
         self._dc_options_expires = 0
+        self._cdn_auth_keys = {}
+        self._cdn_auth_key_locks = {}
+        self._file_reference_refreshers = {}
+        self._file_reference_locks = {}
 
         self.is_connected = None
         self.is_initialized = None
@@ -1510,6 +1515,84 @@ class Client(Methods):
             shutil.move(temp_file_path, file_path)
             return file_path
 
+    async def _get_cdn_auth_key(self, dc_id: int) -> bytes:
+        """Return the separate auth key used for one CDN DC."""
+        key = self._cdn_auth_keys.get(dc_id)
+        if key is not None:
+            return key
+
+        lock = self._cdn_auth_key_locks.setdefault(dc_id, asyncio.Lock())
+        async with lock:
+            key = self._cdn_auth_keys.get(dc_id)
+            if key is None:
+                key = await Auth(self, dc_id, await self.storage.test_mode()).create()
+                self._cdn_auth_keys[dc_id] = key
+            return key
+
+    async def _refresh_file_reference(
+        self, file_id: FileId, stale_reference: bytes | None = None
+    ) -> bool:
+        """Refresh an expired file reference through its source-message context.
+
+        Parallel workers commonly fail on the same stale reference. The lock
+        both serializes source-message fetches and lets losers of the race
+        observe the winner's refreshed reference without refetching it.
+        """
+        key = (file_id.media_id, file_id.access_hash)
+        refresher = self._file_reference_refreshers.get(key)
+        if refresher is None:
+            return False
+
+        if stale_reference is None:
+            stale_reference = file_id.file_reference
+
+        lock = self._file_reference_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            if file_id.file_reference != stale_reference:
+                return True
+            return bool(await refresher())
+
+    def _register_file_reference_refresher(
+        self, file_id: FileId, refresher: Callable
+    ) -> None:
+        key = (file_id.media_id, file_id.access_hash)
+        if len(self._file_reference_refreshers) >= 1024:
+            self._file_reference_refreshers.pop(next(iter(self._file_reference_refreshers)))
+        self._file_reference_refreshers[key] = refresher
+
+    @staticmethod
+    def _validate_cdn_chunk_hashes(
+        decrypted_chunk: bytes,
+        chunk_offset: int,
+        hashes_by_offset: dict,
+    ) -> None:
+        """Validate a CDN chunk against hashes at their explicit file offsets."""
+        position = chunk_offset
+        end = chunk_offset + len(decrypted_chunk)
+
+        while position < end:
+            file_hash = hashes_by_offset.get(position)
+            CDNFileHashMismatch.check(
+                file_hash is not None,
+                f"CDN hash present for offset {position}",
+            )
+            CDNFileHashMismatch.check(
+                file_hash.offset == position,
+                f"CDN hash offset {file_hash.offset} == {position}",
+            )
+
+            start = position - chunk_offset
+            segment = decrypted_chunk[start : start + file_hash.limit]
+            CDNFileHashMismatch.check(
+                len(segment) == file_hash.limit,
+                f"CDN hash segment length at offset {position}",
+            )
+            CDNFileHashMismatch.check(
+                file_hash.hash == sha256(segment).digest(),
+                f"CDN hash bytes at offset {position}",
+            )
+            position += file_hash.limit
+
     @staticmethod
     def _file_location(file_id: FileId):
         """Build the upload.GetFile location object for a decoded FileId.
@@ -1692,14 +1775,30 @@ class Client(Methods):
                 session = pool[0]
 
                 await _acq(chunk_size)
-                r = await session.invoke(
-                    raw.functions.upload.GetFile(
-                        location=location,
-                        offset=offset_bytes,
-                        limit=chunk_size,
-                    ),
-                    sleep_threshold=30,
-                )
+                try:
+                    r = await session.invoke(
+                        raw.functions.upload.GetFile(
+                            location=location,
+                            offset=offset_bytes,
+                            limit=chunk_size,
+                        ),
+                        sleep_threshold=30,
+                    )
+                except FileReferenceExpired:
+                    stale_reference = file_id.file_reference
+                    if not await self._refresh_file_reference(
+                        file_id, stale_reference
+                    ):
+                        raise
+                    location = self._file_location(file_id)
+                    r = await session.invoke(
+                        raw.functions.upload.GetFile(
+                            location=location,
+                            offset=offset_bytes,
+                            limit=chunk_size,
+                        ),
+                        sleep_threshold=30,
+                    )
 
                 if isinstance(r, raw.types.upload.File):
                     first_chunk = r.bytes
@@ -1800,6 +1899,8 @@ class Client(Methods):
                                 lane_client._get_request_gate(
                                     lane_fid.dc_id, per_lane
                                 ),
+                                lane_client,
+                                lane_fid,
                             )
                         )
 
@@ -1815,7 +1916,7 @@ class Client(Methods):
                     data_ready = asyncio.Event()
 
                     async def _worker(i: int) -> None:
-                        lane_location, lane_pool, lane_gate = (
+                        lane_location, lane_pool, lane_gate, lane_client, lane_fid = (
                             lanes[i % n_lanes]
                         )
                         s = lane_pool[(i // n_lanes) % len(lane_pool)]
@@ -1841,12 +1942,14 @@ class Client(Methods):
                             try:
                                 for attempt in range(5):
                                     flood_error = None
+                                    reference_error = None
                                     flood = False
                                     pressure = False
 
                                     await lane_gate.acquire()
                                     try:
                                         t0 = time.monotonic()
+                                        request_reference = lane_fid.file_reference
                                         rr = await s.invoke(
                                             raw.functions.upload.GetFile(
                                                 location=lane_location,
@@ -1865,11 +1968,22 @@ class Client(Methods):
                                     except (FloodWait, FloodPremiumWait) as e:
                                         flood = True
                                         flood_error = e
+                                    except FileReferenceExpired as e:
+                                        reference_error = e
                                     finally:
                                         await lane_gate.release(
                                             flood=flood,
                                             pressure=pressure,
                                         )
+
+                                    if reference_error is not None:
+                                        refreshed = await lane_client._refresh_file_reference(
+                                            lane_fid, request_reference
+                                        )
+                                        if not refreshed or attempt == 4:
+                                            raise reference_error
+                                        lane_location = lane_client._file_location(lane_fid)
+                                        continue
 
                                     if flood_error is not None:
                                         if attempt == 4:
@@ -1960,9 +2074,7 @@ class Client(Methods):
                     cdn_session = Session(
                         self,
                         r.dc_id,
-                        await Auth(
-                            self, r.dc_id, await self.storage.test_mode()
-                        ).create(),
+                        await self._get_cdn_auth_key(r.dc_id),
                         await self.storage.test_mode(),
                         is_media=True,
                         is_cdn=True,
@@ -1970,6 +2082,7 @@ class Client(Methods):
 
                     try:
                         await cdn_session.start()
+                        cdn_hashes = {}
 
                         while True:
                             await _acq(chunk_size)
@@ -2010,22 +2123,25 @@ class Client(Methods):
                                 ),
                             )
 
-                            hashes = await session.invoke(
-                                raw.functions.upload.GetCdnFileHashes(
-                                    file_token=r.file_token,
-                                    offset=offset_bytes,
-                                ),
-                            )
+                            # Hash sets are cumulative. Cache every returned
+                            # block and fetch only when this chunk's starting
+                            # offset is not already known.
+                            if offset_bytes not in cdn_hashes:
+                                hashes = await session.invoke(
+                                    raw.functions.upload.GetCdnFileHashes(
+                                        file_token=r.file_token,
+                                        offset=offset_bytes,
+                                    ),
+                                )
+                                for file_hash in hashes:
+                                    cdn_hashes[file_hash.offset] = file_hash
 
                             def _check_all_hashes() -> None:
-                                for i, h in enumerate(hashes):
-                                    cdn_chunk = decrypted_chunk[
-                                        h.limit * i : h.limit * (i + 1)
-                                    ]
-                                    CDNFileHashMismatch.check(
-                                        h.hash == sha256(cdn_chunk).digest(),
-                                        "h.hash == sha256(cdn_chunk).digest()",
-                                    )
+                                self._validate_cdn_chunk_hashes(
+                                    decrypted_chunk,
+                                    offset_bytes,
+                                    cdn_hashes,
+                                )
 
                             await self.loop.run_in_executor(
                                 pyrogram.crypto_executor,
